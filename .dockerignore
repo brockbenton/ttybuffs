@@ -1,0 +1,14 @@
+.git
+.venv
+*.o
+*.mp4
+ttyworld
+ttyworld-ssh
+test_renderer
+test_mesh
+ttyworld_host_ed25519_key*
+web/scenes/sponza.obj
+web/scenes/taj_mahal_hd.obj
+web/scenes/observatory_hd.obj
+tools/__pycache__
+web/scenes/cuboulder_hd.obj

@@ -1,0 +1,35 @@
+{
+  "openstreetmap": {
+    "file": "osm-pilot.json",
+    "url": "https://api.openstreetmap.org/api/0.6/map.json?bbox=-86.9152,40.4268,-86.9128,40.4291",
+    "retrieved_at_utc": "2026-12-07T17:05:00Z",
+    "crs": "EPSG:4326",
+    "bbox_west_south_east_north": [-86.9152, 40.4268, -86.9128, 40.4291],
+    "sha256": "4eda6bf3d74e27c1a9390b999daf94f2582e54d1e9afcb07beda737b4db1a6aa",
+    "normalized_bytes": 321070,
+    "normalization": "Retain the bounds and license. Keep element order and the fields type, id, lat, lon, nodes, members, tags, version, and timestamp when present. Encode sorted keys as compact UTF-8 JSON with one trailing LF. Contributor account metadata is excluded.",
+    "attribution": "© OpenStreetMap contributors",
+    "attribution_url": "https://www.openstreetmap.org/copyright",
+    "license": "ODbL-1.0",
+    "license_url": "https://opendatacommons.org/licenses/odbl/1-0/"
+  },
+  "route_file": "bell-tower-to-fountain.json",
+  "reference_only": {
+    "purdue_campus_map": "https://www.purdue.edu/campus-map/graphics/campusmap.pdf",
+    "purdue_engineering_fountain": "https://www.arboretum.purdue.edu/explorer/features/engineering-fountain/",
+    "usgs_bare_earth_dem": {
+      "catalog_id": "60e6a892d34e2a7685d01f52",
+      "tile": "16 x50y448 IN_Indiana_Statewide_LiDAR_2017_B17",
+      "url": "https://www.sciencebase.gov/catalog/item/60e6a892d34e2a7685d01f52",
+      "resolution_m": 1,
+      "vertical_datum": "NAVD88",
+      "status": "Catalog coverage confirmed. Tile not downloaded; route grade not verified."
+    }
+  },
+  "open_checks": [
+    "Verify route widths, grade, and current access; route ways do not tag widths or incline.",
+    "Confirm the unmarked crossing and public walking area boundaries before baking.",
+    "Ten building footprints were returned; three lack height and level tags. Document any estimated heights.",
+    "The OSM API retains complete ways that intersect the request. Clip the bake to an explicit pilot boundary; the request bounds are not a walkability boundary."
+  ]
+}

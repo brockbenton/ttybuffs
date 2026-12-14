@@ -1,0 +1,22 @@
+[
+  {
+    "scene": "observatory",
+    "start": {"yaw": 0, "pitch": 0.04, "distance": 0, "x": 0, "y": 1.65, "z": -8},
+    "step": {"z": 0.05},
+    "asciiSha256": [
+      "d0ba9a1dbe8a4337e9a3f6633bebc60433e3b4147e77998c94d2eb343d8c0aac",
+      "eb614566434ba43781d7a5181cfc46c1ae0ead6474cba5fb80fd2ba1f8d84a97",
+      "41e8ce276592fe4887763fe46b85515dee253ce431a4c84cbec869ce446bff4e"
+    ]
+  },
+  {
+    "scene": "taj_mahal",
+    "start": {"yaw": -0.34, "pitch": -0.11, "distance": 1.95, "x": 0, "y": 0, "z": 0},
+    "step": {"yaw": -0.014},
+    "asciiSha256": [
+      "ca7d3867f78daf67c9d9106087a992967c79f1f6b17c7741092a9968749c576e",
+      "1a30e0a1d126fe7e0bb92ad328509e9d0b9601af638082d994f8698d71f5b836",
+      "ce38dd424fe5dd1d29c6eb67115b3e734efcb2aff3de15ac76a7be9dddf2a26e"
+    ]
+  }
+]

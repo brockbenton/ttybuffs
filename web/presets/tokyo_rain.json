@@ -1,0 +1,37 @@
+{
+  "name": "Rainy Tokyo Alley",
+  "sun": [
+    0.0,
+    1.0,
+    0.0
+  ],
+  "ambient": 0.04,
+  "direct": 0.0,
+  "lamp": [
+    -1.2,
+    1.4,
+    -1.0
+  ],
+  "lamp_power": 6.5,
+  "sky_top": [
+    6,
+    8,
+    24
+  ],
+  "sky_horizon": [
+    24,
+    18,
+    56
+  ],
+  "fog_start": 1.6,
+  "fog_end": 9.5,
+  "bloom_threshold": 0.44,
+  "bloom_intensity": 0.92,
+  "sky_stars": 1,
+  "style_weights": [
+    0.1,
+    0.05,
+    0.75,
+    0.1
+  ]
+}

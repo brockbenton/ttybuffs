@@ -1,0 +1,26 @@
+{
+  "imagery_reference": "https://di-ingov.img.arcgis.com/arcgis/rest/services/DynamicWebMercator/Indiana_Current_Imagery/ImageServer",
+  "imagery_review": "The imagery shows the paved connection and the circular paths around both landmarks. Use their mapped footway centerlines, not the Purdue Mall park boundary. Exclude adjacent cycle-only Central Drive, lawns, planters, and interiors from the walkable area. Imagery is reference only and is not distributed with the pilot.",
+  "landmark_reference": "https://www.purdue.edu/brand-studio/toolbox/campus-landmarks/",
+  "terrain_reference": {
+    "service": "https://epqs.nationalmap.gov/v1/json",
+    "retrieved_on": "2026-12-07",
+    "raster_id": 48263,
+    "acquired_on": "2020-10-03",
+    "resolution_m": 1,
+    "node_elevation_m": [
+      [6059779800, 189.887],
+      [6059779796, 189.886],
+      [8642107617, 189.592],
+      [2871619558, 189.501],
+      [6059768152, 189.663],
+      [2871619523, 189.696],
+      [2871619520, 189.716]
+    ],
+    "limit": "Sparse older point samples support a flat visualization. They do not establish contemporary accessibility or resolve individual curbs and steps."
+  },
+  "walk_half_width_m": 1.25,
+  "walk_width_basis": "Conservative modeled width for the connected route and end loops. Not a measured width or a claim of accessibility.",
+  "end_loop_way_ids": [644275509, 283274215],
+  "scene_context_m": 45
+}
