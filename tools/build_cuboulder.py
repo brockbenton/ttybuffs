@@ -57,6 +57,26 @@ TILE_ROOFS = ["stone_rgb_a4472f", "stone_rgb_b05436", "stone_rgb_98412c", "stone
 CU_GOLD = "stone_rgb_cfb87c"
 CU_BLACK = "stone_rgb_1e1e20"
 OLD_MAIN_BRICK = "stone_rgb_8e3b2a"
+CONCRETE = "stone_rgb_aaa69e"
+CONCRETE_ROOF = "stone_rgb_9c988f"
+
+# Engineering Center (Muchow/Belluschi, 1965): a brutalist cluster of board-formed concrete with
+# Lyons sandstone panels, steep single-slope red tile roofs on the wings, and taller concrete towers.
+# OSM maps it as separate parts with few height tags; heights here are estimates from photos.
+EC_PARTS = {  # name: (height_m, kind)
+    "office tower": (34.0, "tower_flat"),
+    "north tower": (27.0, "tower_shed"),
+    "south tower": (24.0, "tower_shed"),
+    "administration wing": (11.0, "wing"),
+    "aerospace wing": (11.0, "wing"),
+    "mechanical wing": (10.0, "wing"),
+    "electrical wing": (12.0, "wing"),
+    "civil & environmental wing": (12.0, "wing"),
+    "chemical wing": (11.0, "wing"),
+    "classroom wing": (9.0, "wing"),
+    "computer science department wing": (8.0, "wing"),
+    "stores & labs": (9.0, "wing"),
+}
 
 
 # ----------------------------------------------------------------------------- geometry utils
@@ -274,6 +294,97 @@ def build_tile_roof(mb: MeshBuilder, outer: list[tuple[float, float]], holes: li
     vs = [mb.add_v(x, h + rise, z) for x, z in pts]
     for a, b, c in tris:
         mb.add_tri(mat, vs[a], vs[b], vs[c])
+
+
+def _min_rect_axes(ring):
+    """(ux, uz, lu, lv): unit axis of the minimum-area bounding rectangle and its extents."""
+    best = None
+    for i in range(len(ring)):
+        (x0, z0), (x1, z1) = ring[i], ring[(i + 1) % len(ring)]
+        L = math.hypot(x1 - x0, z1 - z0)
+        if L < 1.0:
+            continue
+        ux, uz = (x1 - x0) / L, (z1 - z0) / L
+        us = [q[0] * ux + q[1] * uz for q in ring]
+        vs = [-q[0] * uz + q[1] * ux for q in ring]
+        lu, lv = max(us) - min(us), max(vs) - min(vs)
+        if best is None or lu * lv < best[0]:
+            best = (lu * lv, ux, uz, lu, lv)
+    return best[1:] if best else None
+
+
+def _clip_half(poly, nx, nz, c):
+    """Keep the part of poly with nx*x + nz*z >= c (Sutherland-Hodgman)."""
+    out = []
+    n = len(poly)
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        da, db = a[0] * nx + a[1] * nz - c, b[0] * nx + b[1] * nz - c
+        if da >= 0:
+            out.append(a)
+        if (da >= 0) != (db >= 0):
+            t = da / (da - db)
+            out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+    return out
+
+
+def build_sawtooth_roof(mb: MeshBuilder, ring: list[tuple[float, float]], h: float, mat: str, wall: str,
+                        pitch: float, max_rise: float, seed: int, bay: float = 16.0) -> None:
+    """Split a long footprint into bays across its long axis, each with its own shed roof.
+    Alternating slopes and heights give the fragmented roofscape of the Engineering Center."""
+    ax = _min_rect_axes(ring)
+    if ax is None:
+        return
+    ux, uz, lu, lv = ax
+    lx, lz = (ux, uz) if lu >= lv else (-uz, ux)  # long axis
+    proj = [q[0] * lx + q[1] * lz for q in ring]
+    p0, p1 = min(proj), max(proj)
+    nb = max(1, round((p1 - p0) / bay))
+    for k in range(nb):
+        a = p0 + (p1 - p0) * k / nb
+        b = p0 + (p1 - p0) * (k + 1) / nb
+        part = _clip_half(_clip_half(ring, lx, lz, a), -lx, -lz, -b)
+        part = simplify_ring(part, min_edge=0.3)
+        if len(part) < 3 or abs(ring_area(part)) < 4.0:
+            continue
+        if ring_area(part) < 0:
+            part = list(reversed(part))
+        hk = h + (1.6 if (seed + k) % 3 == 0 else 0.0)
+        if hk > h:  # raise the wall under a taller bay
+            vb = [mb.add_v(x, h, z) for x, z in part]
+            vt = [mb.add_v(x, hk, z) for x, z in part]
+            for i in range(len(part)):
+                j = (i + 1) % len(part)
+                mb.add_quad(wall, vb[i], vb[j], vt[j], vt[i])
+        build_shed_roof(mb, part, hk, mat, wall, pitch, max_rise, flip=(seed + k) % 2 == 1)
+
+
+def build_shed_roof(mb: MeshBuilder, ring: list[tuple[float, float]], h: float, mat: str, wall: str,
+                    pitch: float, max_rise: float, flip: bool) -> None:
+    """Single-slope (shed) roof rising across the footprint's short axis, with gable infill walls."""
+    ax = _min_rect_axes(ring)
+    if ax is None:
+        return
+    ux, uz, lu, lv = ax
+    dx, dz = (ux, uz) if lu < lv else (-uz, ux)
+    if flip:
+        dx, dz = -dx, -dz
+    t = [q[0] * dx + q[1] * dz for q in ring]
+    t0, t1 = min(t), max(t)
+    span = max(t1 - t0, 1e-3)
+    rise = min(max_rise, pitch * span)
+    hs = [h + rise * (ti - t0) / span for ti in t]
+    top = [mb.add_v(x, hh, z) for (x, z), hh in zip(ring, hs)]
+    _, tris = triangulate_with_holes(ring, [])
+    for a, b, c in tris:
+        mb.add_tri(mat, top[a], top[b], top[c])
+    n = len(ring)
+    for i in range(n):
+        j = (i + 1) % n
+        if hs[i] > h + 0.05 or hs[j] > h + 0.05:
+            b0 = mb.add_v(ring[i][0], h, ring[i][1])
+            b1 = mb.add_v(ring[j][0], h, ring[j][1])
+            mb.add_quad(wall, b0, b1, top[j], top[i])
 
 
 def build_courtyard_walls(mb: MeshBuilder, hole: list[tuple[float, float]], h: float, wall: str, trim: str,
@@ -687,11 +798,28 @@ def main() -> int:
         nl = name.lower()
         tags = dict(tags, _id=bid)
         h, levels = parse_height(tags, tags.get("building", "yes"), name)
+        if ring_area(ring) < 0:
+            ring = list(reversed(ring))
+        ec = EC_PARTS.get(nl)
+        if ec:
+            h, kind = ec
+            seed = stable_hash(nl)
+            ec_style = {"wall": CONCRETE, "trim": SANDSTONE[seed % len(SANDSTONE)], "roof": CONCRETE_ROOF,
+                        "glass": "glass_rgb_2e3a46", "pitched": "0", "modern": "0"}
+            lv = 4 if kind.startswith("tower") else max(2, int(h / 3.8))
+            build_detailed_building(mb, ring, h, lv, ec_style, is_core=False, roof=(kind == "tower_flat"))
+            if kind == "tower_shed":
+                build_shed_roof(mb, ring, h, CONCRETE_ROOF, CONCRETE, pitch=1.1, max_rise=12.0, flip=seed % 2 == 1)
+            elif kind == "wing":
+                build_sawtooth_roof(mb, ring, h, TILE_ROOFS[seed % len(TILE_ROOFS)], CONCRETE, pitch=0.55,
+                                    max_rise=4.5, seed=seed)
+            footprints.append((name, ring, cx, cz, h))
+            named_centroids.setdefault(nl, (cx, cz, ring))
+            b_count += 1
+            continue
         style = cu_style(tags, name, on_campus(cx, cz), h)
         if "old main" == nl:
             style = dict(style, wall=OLD_MAIN_BRICK, roof="stone_rgb_4a4648")
-        if ring_area(ring) < 0:
-            ring = list(reversed(ring))
         tile = style.pop("tile") == "1"
         build_detailed_building(mb, ring, h, levels, style, is_core=on_campus(cx, cz), roof=not tile)
         for hole in holes:
@@ -781,6 +909,7 @@ def main() -> int:
             add_streetlamp(mb, lx + 1.6, lz + 1.6)
             lamp_count += 1
     tree_cells: set[tuple[int, int]] = set()
+    tree_pts: list[tuple[float, float]] = []
     t_count = 0
     for e in els:
         if e["type"] == "node" and e.get("tags", {}).get("natural") == "tree":
@@ -790,6 +919,7 @@ def main() -> int:
                 continue
             tree_cells.add(cell)
             add_cu_tree(mb, tx, tz, e["id"])
+            tree_pts.append((tx, tz))
             t_count += 1
 
     # Header + write.
@@ -803,18 +933,31 @@ def main() -> int:
         return 1
 
     # 7. Scene sidecar: spawn, warps, skyline.
-    def open_spot(tx, tz, prefer_r=(28.0, 40.0, 55.0, 75.0, 100.0)):
-        """Nearest open-air point around (tx, tz) that is outside every footprint; faces the target."""
+    def open_spot(tx, tz, prefer_r=(28.0, 40.0, 55.0, 75.0, 100.0), prefer_ang=None):
+        """Nearest open-air point around (tx, tz), clear of footprints and trees; faces the target.
+        prefer_ang (radians, 0 = east, pi/2 = north) orders the search toward that side."""
         near = [f for f in footprints if abs(f[2] - tx) < 260 and abs(f[3] - tz) < 260]
+        trees_near = [t for t in tree_pts if abs(t[0] - tx) < 260 and abs(t[1] - tz) < 260]
+        angs = [math.tau * k / 24 + 0.3 for k in range(24)]
+        if prefer_ang is not None:
+            angs.sort(key=lambda a: abs(math.remainder(a - prefer_ang, math.tau)))
         for r in prefer_r:
-            for k in range(24):
-                a = math.tau * k / 24 + 0.3
+            for a in angs:
                 px, pz = tx + r * math.cos(a), tz + r * math.sin(a)
                 if any(point_in_ring(px, pz, f[1]) for f in near):
                     continue
                 # keep a 3 m clearance
                 if any(point_in_ring(px + dx, pz + dz, f[1]) for f in near
                        for dx, dz in ((3, 0), (-3, 0), (0, 3), (0, -3))):
+                    continue
+                if any(math.hypot(px - t[0], pz - t[1]) < 4.5 for t in trees_near):
+                    continue
+                # no tree blocking the first 40 m of the view toward the target
+                vx, vz = tx - px, tz - pz
+                vl = math.hypot(vx, vz) or 1.0
+                vx, vz = vx / vl, vz / vl
+                if any(0.0 < (t[0] - px) * vx + (t[1] - pz) * vz < 40.0 and
+                       abs(-(t[0] - px) * vz + (t[1] - pz) * vx) < 4.0 for t in trees_near):
                     continue
                 yaw = math.atan2(-(tx - px), (tz - pz))
                 return px, pz, yaw
@@ -863,7 +1006,7 @@ def main() -> int:
         ("6", "Old Main", centroid("old main")),
         ("7", "Folsom Field", folsom_c),
         ("8", "UMC", centroid("university memorial center")),
-        ("9", "Engineering Ctr", centroid("mechanical wing") or centroid("electrical wing")),
+        ("9", "Engineering Ctr", centroid("office tower") or centroid("mechanical wing")),
         ("0", "Farrand Field", None),
     ):
         if key == "0":
@@ -877,7 +1020,10 @@ def main() -> int:
         if key == "7":  # stand on the turf at midfield, looking down the field toward the Flatirons
             landmarks.append((key, label, target, (target[0], target[1], spawn_yaw)))
             continue
-        px, pz, yaw = open_spot(*target)
+        if key == "9":  # the classic view: from the north side, looking south at the towers
+            px, pz, yaw = open_spot(*target, prefer_r=(140.0, 155.0, 170.0, 185.0), prefer_ang=math.pi / 2)
+        else:
+            px, pz, yaw = open_spot(*target)
         landmarks.append((key, label, target, (px, pz, yaw)))
 
     with open(OUT_SCENE, "w") as f:
