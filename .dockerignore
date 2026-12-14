@@ -12,3 +12,4 @@ web/scenes/taj_mahal_hd.obj
 web/scenes/observatory_hd.obj
 tools/__pycache__
 web/scenes/cuboulder_hd.obj
+campus/cuboulder/lidar_cache

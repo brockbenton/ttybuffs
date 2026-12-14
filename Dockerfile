@@ -2,7 +2,7 @@
 FROM debian:bookworm-slim AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc make libssh-dev pkg-config python3 ca-certificates \
+    gcc make libssh-dev pkg-config python3 python3-numpy ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src

@@ -39,13 +39,14 @@ macOS:
 
 ```sh
 brew install libssh pkg-config
+python3 -m pip install numpy        # the bake reads the LiDAR height grid with numpy
 python3 tools/build_cuboulder.py   # bakes web/scenes/cuboulder_hd.obj + cuboulder.scene (~15 s)
 make ssh
 ./ttyworld-ssh --port 2222
 ssh -p 2222 localhost
 ```
 
-On Debian or Ubuntu, use `apt install libssh-dev pkg-config python3 gcc make` instead.
+On Debian or Ubuntu, use `apt install libssh-dev pkg-config python3 python3-numpy gcc make` instead.
 
 ## Deploy
 
@@ -61,7 +62,12 @@ Any small Linux VM works too: build with `make ssh`, then run `./ttyworld-ssh --
 
 ## How the campus is built
 
-`tools/build_cuboulder.py` reads the pinned OSM extract in `campus/cuboulder/cuboulder_osm.json` and writes two files:
+`tools/build_cuboulder.py` reads two committed inputs:
+
+- `campus/cuboulder/cuboulder_osm.json`, the pinned OpenStreetMap extract (outlines, paths, trees)
+- `campus/cuboulder/lidar_1m.npz`, 1 m grids of bare-ground elevation and structure height derived from LiDAR
+
+It writes two files:
 
 - `web/scenes/cuboulder_hd.obj` is the mesh. The origin is the Norlin Quad centroid, with +X east, +Y up, and +Z north.
 - `web/scenes/cuboulder.scene` is a small text sidecar holding the spawn point, warp points, and skyline.
@@ -70,15 +76,28 @@ The extract covers the bbox `-105.2830,39.9985,-105.2560,40.0135`, fetched on 20
 
 What's derived from the data and what's authored:
 
-- **From OSM:** footprints, courtyards, paths, lawns, water, trees, benches, and `height`/`building:levels` where tagged (about 6% of buildings).
-- **Default heights:** untagged buildings use the upstream rule in `build_purdue.parse_height` (university 14.8 m, dorm 16 m, house 7.2 m).
-- **Authored style:** buildings inside the campus boundary get the Tuscan Vernacular look: sandstone walls, limestone trim, and red tile hip roofs.
+- **From OSM:** footprints, courtyards, paths, lawns, water, trees, and benches.
+- **From LiDAR:** for 2,079 of 2,187 buildings, the bake measures inside each footprint to get the eave height, whether the roof is pitched or flat, the ridge height, and any tower or taller section that rises well above the main roof. Taller sections become their own blocks with hip caps. The Folsom Field stands are stepped tiers sampled straight from the surface.
+- **Default heights:** the remaining buildings, where the LiDAR is mostly trees or missing, use the upstream rule in `build_purdue.parse_height`.
+- **Authored style:** buildings inside the campus boundary get the Tuscan Vernacular look: tan-to-pink Lyons sandstone, limestone trim, and red-orange tile roofs, with colors taken from campus photos. Flat sections get a light membrane roof. The Engineering Center gets its own override: gray board-formed concrete with staggered single-slope tile roofs.
 - **Authored landmarks:** low-poly additions placed on their OSM footprints (Old Main, Macky, Fiske, Sommers-Bausch, Folsom Field, the bison).
 - **Skyline:** summit positions and elevations are approximate and hand-placed, with heights exaggerated 1.6× because the renderer's ~90° field of view shrinks distant mountains. It's drawn in the sky, so you can't walk to it.
 
 The renderer's only change for this fork is a generic `TtyHorizon` skyline backdrop (`ttyworld.h`). The caller passes a per-azimuth skyline in layers, and the renderer paints it into empty or fully fogged sky. The SSH server recomputes the skyline from the camera position each frame, so the mountains shift with parallax as you walk.
 
 To refresh the map data, fetch the bbox again with the OSM API `map` call, merge the tiles, and run the bake.
+
+### LiDAR
+
+The heights come from the USGS 3DEP DRCOG 2020 LiDAR survey, the same flight the City of Boulder publishes. It's public domain, and the bake reads the `CO_DRCOG_1_2020` copy in the public `usgs-lidar-public` AWS bucket. To regenerate `lidar_1m.npz`:
+
+```sh
+python3 -m pip install numpy "laspy[lazrs]"
+python3 tools/lidar_fetch.py    # ~115M points for campus into campus/cuboulder/lidar_cache/ (1.1 GB, gitignored, ~9 min)
+python3 tools/lidar_derive.py   # writes campus/cuboulder/lidar_1m.npz (~12 MB, committed)
+```
+
+The structure-height grid uses single-return points only. That captures roofs and stands while leaving out most tree canopy, which would otherwise read as extra roof height near trees.
 
 ## Attribution
 

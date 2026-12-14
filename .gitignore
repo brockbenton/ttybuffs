@@ -9,3 +9,4 @@ ttyworld_host_ed25519_key*
 /web/scenes/cuboulder_hd.obj
 /web/scenes/cuboulder.scene
 __pycache__/
+/campus/cuboulder/lidar_cache/

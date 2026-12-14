@@ -41,6 +41,7 @@ from build_purdue import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+LIDAR_PATH = ROOT / "campus/cuboulder/lidar_1m.npz"  # from tools/lidar_derive.py (USGS 3DEP, public domain)
 OSM_PATH = ROOT / "campus/cuboulder/cuboulder_osm.json"
 OUT_OBJ = ROOT / "web/scenes/cuboulder_hd.obj"
 OUT_SCENE = ROOT / "web/scenes/cuboulder.scene"
@@ -51,9 +52,13 @@ CAMPUS_GROUND_ELEV_M = 1650.0  # Norlin Quad, approx. 5,410 ft; skyline heights 
 SKYLINE_VERTICAL_EXAGGERATION = 1.6
 
 # CU palette
-SANDSTONE = ["stone_rgb_d4a487", "stone_rgb_cc9a7e", "stone_rgb_dbae90", "stone_rgb_c8967a", "stone_rgb_d6a98c"]
+# Lyons sandstone ashlar: warm tan to pink, with the odd darker red-brown building (from campus photos).
+SANDSTONE = ["stone_rgb_c9a07e", "stone_rgb_bf9272", "stone_rgb_d2ad8c", "stone_rgb_c49a7a", "stone_rgb_b8896b",
+             "stone_rgb_cfa585", "stone_rgb_a8735a"]
 LIMESTONE = "stone_rgb_ddd3c0"
-TILE_ROOFS = ["stone_rgb_a4472f", "stone_rgb_b05436", "stone_rgb_98412c", "stone_rgb_aa4d33"]
+# "clay_"/"flat_" names map to the renderer's smooth default material (no brick micro-texture).
+TILE_ROOFS = ["clay_rgb_c4562f", "clay_rgb_b84e2c", "clay_rgb_cc5f36", "clay_rgb_ad4a2b"]
+FLAT_ROOF = "flat_rgb_bdb8ae"  # light membrane / gravel on flat sections
 CU_GOLD = "stone_rgb_cfb87c"
 CU_BLACK = "stone_rgb_1e1e20"
 OLD_MAIN_BRICK = "stone_rgb_8e3b2a"
@@ -257,14 +262,19 @@ def assemble_rings(ways: list[list[int]]) -> list[list[int]]:
 # ----------------------------------------------------------------------------- CU builders
 
 def build_tile_roof(mb: MeshBuilder, outer: list[tuple[float, float]], holes: list[list[tuple[float, float]]],
-                    h: float, mat: str, trim: str) -> None:
-    """Red clay tile hip roof: eave overhang, sloped planes to an inset ring, low flat cap."""
+                    h: float, mat: str, trim: str, rise: float | None = None) -> None:
+    """Red clay tile hip roof: eave overhang, sloped planes to an inset ring, low flat cap.
+    rise (m) is the measured eave-to-ridge height when LiDAR is available."""
     if ring_area(outer) < 0:
         outer = list(reversed(outer))
     holes = [list(reversed(x)) if ring_area(x) > 0 else list(x) for x in holes]
     area = abs(ring_area(outer)) - sum(abs(ring_area(x)) for x in holes)
     rings = [outer] + holes
     d = min(5.0, max(1.2, 0.2 * math.sqrt(max(area, 1.0))))
+    slope = 0.62
+    if rise is not None:
+        slope = 0.8  # CU tile roofs are steep, ~38 degrees
+        d = min(10.0, max(1.0, rise / slope))
     insets = None
     if all(len(r) <= 120 for r in rings):
         for _ in range(5):
@@ -279,7 +289,7 @@ def build_tile_roof(mb: MeshBuilder, outer: list[tuple[float, float]], holes: li
         for a, b, c in tris:
             mb.add_tri(mat, vs[a], vs[b], vs[c])
         return
-    rise = d * 0.62  # ~32 degree pitch
+    rise = d * slope
     eave_rings = [offset_ring(r, -0.55) or r for r in rings]
     for r, eave, ins in zip(rings, eave_rings, insets):
         n = len(r)
@@ -537,6 +547,81 @@ def build_stadium(mb: MeshBuilder, outer: list[tuple[float, float]], field: list
             mb.add_tri("stone_rgb_2f7d32", vs[a], vs[b], vs[c])
 
 
+def build_stadium_lidar(mb: MeshBuilder, outer: list[tuple[float, float]], field: list[tuple[float, float]] | None,
+                        lidar: "Lidar") -> None:
+    """Folsom Field stands as stepped 3 m tiers sampled from the LiDAR surface, in alternating
+    gold and silver sections, with a red-brown outer wall; plus the field with end zones."""
+    np = lidar.np
+    step = 3.0
+    xs, zs = [q[0] for q in outer], [q[1] for q in outer]
+    if field:
+        fcx = (min(q[0] for q in field) + max(q[0] for q in field)) / 2
+        fcz = (min(q[1] for q in field) + max(q[1] for q in field)) / 2
+    else:
+        fcx, fcz = sum(xs) / len(xs), sum(zs) / len(zs)
+    nx, nz = int((max(xs) - min(xs)) / step) + 1, int((max(zs) - min(zs)) / step) + 1
+    ox, oz = min(xs), min(zs)
+    hgt = np.zeros((nz, nx), dtype=np.float32)
+    for j in range(nz):
+        for i in range(nx):
+            cx, cz = ox + (i + 0.5) * step, oz + (j + 0.5) * step
+            if not point_in_ring(cx, cz, outer) or (field and point_in_ring(cx, cz, field)):
+                continue
+            c = int((cx - lidar.x0) / lidar.cell)
+            r = int((cz - lidar.z0) / lidar.cell)
+            blk = lidar.h[max(0, r - 1):r + 2, max(0, c - 1):c + 2]
+            if blk.size:
+                hv = float(np.percentile(blk, 80))
+                hgt[j, i] = round(hv * 2) / 2 if hv > 1.0 else 0.0
+    gold, silver, riser, wall = "seat_rgb_c8b273", "seat_rgb_b9bab5", "seat_rgb_8f8f8a", "stone_rgb_8f5e48"
+    for j in range(nz):
+        for i in range(nx):
+            h = float(hgt[j, i])
+            if h <= 0.0:
+                continue
+            x0, z0 = ox + i * step, oz + j * step
+            x1, z1 = x0 + step, z0 + step
+            wedge = int((math.atan2(z0 + step / 2 - fcz, x0 + step / 2 - fcx) + math.pi) / math.tau * 26)
+            top = [mb.add_v(x0, h, z0), mb.add_v(x1, h, z0), mb.add_v(x1, h, z1), mb.add_v(x0, h, z1)]
+            mb.add_quad(gold if wedge % 2 == 0 else silver, *top)
+            for (di, dj), (a, b) in (((1, 0), ((x1, z0), (x1, z1))), ((-1, 0), ((x0, z1), (x0, z0))),
+                                      ((0, 1), ((x1, z1), (x0, z1))), ((0, -1), ((x0, z0), (x1, z0)))):
+                ii, jj = i + di, j + dj
+                nh = float(hgt[jj, ii]) if 0 <= ii < nx and 0 <= jj < nz else 0.0
+                if h - nh < 0.3:
+                    continue
+                mat = wall if nh <= 0.0 and math.hypot(a[0] - fcx, a[1] - fcz) > 60.0 else riser
+                q = [mb.add_v(a[0], nh, a[1]), mb.add_v(b[0], nh, b[1]), mb.add_v(b[0], h, b[1]), mb.add_v(a[0], h, a[1])]
+                mb.add_quad(mat, *q)
+    if field and len(field) >= 4:
+        ax = _min_rect_axes(field)
+        if ax:
+            ux, uz, lu, lv = ax
+            if lu < lv:
+                ux, uz, lu, lv = -uz, ux, lv, lu
+            vx, vz = -uz, ux
+            us = [q[0] * ux + q[1] * uz for q in field]
+            vs = [q[0] * vx + q[1] * vz for q in field]
+            u0, u1, v0, v1 = min(us), max(us), min(vs), max(vs)
+
+            def rect(a0, a1, b0, b1, y, mat):
+                pts = [(a0, b0), (a1, b0), (a1, b1), (a0, b1)]
+                vv = [mb.add_v(a * ux + b * vx, y, a * uz + b * vz) for a, b in pts]
+                mb.add_quad(mat, *vv)
+            rect(u0, u1, v0, v1, 0.12, "turf_rgb_2f8a34")
+            ez = 9.14  # 10-yard end zones
+            rect(u0, u0 + ez, v0, v1, 0.14, "paint_rgb_1c1c1e")
+            rect(u1 - ez, u1, v0, v1, 0.14, "paint_rgb_1c1c1e")
+            k = 0
+            u = u0 + ez
+            while u <= u1 - ez + 0.01:
+                rect(u - 0.15, u + 0.15, v0 + 1.0, v1 - 1.0, 0.15, "paint_rgb_f2f2ee")
+                u += 4.572  # every 5 yards
+                k += 1
+            rect(u0, u1, v0, v0 + 0.3, 0.15, "paint_rgb_f2f2ee")
+            rect(u0, u1, v1 - 0.3, v1, 0.15, "paint_rgb_f2f2ee")
+
+
 # ----------------------------------------------------------------------------- skyline
 
 def ll(lat, lon, lat0, lon0):
@@ -615,6 +700,116 @@ def build_skyline(lat0, lon0):
 
 # ----------------------------------------------------------------------------- main
 
+class Lidar:
+    """1 m grid of structure height above ground (see tools/lidar_derive.py)."""
+
+    def __init__(self, path: Path, lat0: float, lon0: float):
+        import numpy as np  # only needed when the LiDAR grid is present
+        self.np = np
+        d = np.load(path)
+        if abs(float(d["lat0"]) - lat0) > 1e-9 or abs(float(d["lon0"]) - lon0) > 1e-9:
+            raise SystemExit("lidar_1m.npz was derived for a different origin; rerun tools/lidar_derive.py")
+        self.h = d["ndsm_cm"].astype(np.float32) / 100.0
+        self.x0, self.z0, self.cell = float(d["x0"]), float(d["z0"]), float(d["cell"])
+
+    def cells_in(self, ring):
+        """Heights and centres of grid cells inside a footprint ring, plus each cell's distance to the edge."""
+        np = self.np
+        xs, zs = [q[0] for q in ring], [q[1] for q in ring]
+        c0 = max(0, int((min(xs) - self.x0) / self.cell))
+        c1 = min(self.h.shape[1] - 1, int((max(xs) - self.x0) / self.cell) + 1)
+        r0 = max(0, int((min(zs) - self.z0) / self.cell))
+        r1 = min(self.h.shape[0] - 1, int((max(zs) - self.z0) / self.cell) + 1)
+        if c1 <= c0 or r1 <= r0:
+            return None
+        cx = self.x0 + (np.arange(c0, c1 + 1) + 0.5) * self.cell
+        cz = self.z0 + (np.arange(r0, r1 + 1) + 0.5) * self.cell
+        X, Z = np.meshgrid(cx, cz)
+        inside = np.zeros(X.shape, dtype=bool)
+        dist = np.full(X.shape, 1e9, dtype=np.float32)
+        n = len(ring)
+        for i in range(n):
+            (ax, az), (bx, bz) = ring[i], ring[(i + 1) % n]
+            cross = ((az > Z) != (bz > Z)) & (X < (bx - ax) * (Z - az) / (bz - az + 1e-12) + ax)
+            inside ^= cross
+            ex, ez = bx - ax, bz - az
+            L2 = ex * ex + ez * ez + 1e-12
+            t = np.clip(((X - ax) * ex + (Z - az) * ez) / L2, 0.0, 1.0)
+            dist = np.minimum(dist, np.hypot(X - (ax + ex * t), Z - (az + ez * t)))
+        H = self.h[r0:r1 + 1, c0:c1 + 1]
+        return H[inside], X[inside], Z[inside], dist[inside]
+
+    def roof(self, ring):
+        """Measured roof: eave height, ridge rise, flat or pitched, and raised sections (towers)."""
+        np = self.np
+        got = self.cells_in(ring)
+        if got is None:
+            return None
+        H, X, Z, dist = got
+        core = dist > 1.0  # skip edge cells that straddle the wall
+        Hc, Xc, Zc, Dc = H[core], X[core], Z[core], dist[core]
+        solid = Hc > 2.0
+        if solid.sum() < 12 or solid.mean() < 0.35:
+            return None  # mostly trees / missing returns: keep the default height rule
+        Hs = Hc[solid]
+        edge = solid & (Dc < 3.5)
+        eave = float(np.percentile(Hc[edge], 15)) if edge.sum() >= 6 else float(np.percentile(Hs, 10))
+        p75, peak = float(np.percentile(Hs, 75)), float(np.percentile(Hs, 96))
+        main_top = min(peak, p75 + 3.0)
+        flat = (main_top - eave) < 1.6
+        towers = []
+        hi = solid & (Hc > max(p75, eave) + 4.5)
+        if hi.sum() >= 9:
+            # group high cells into 4-connected components on the grid
+            ci = np.round((Xc[hi] - self.x0) / self.cell).astype(int)
+            ri = np.round((Zc[hi] - self.z0) / self.cell).astype(int)
+            hv = Hc[hi]
+            idx = {(r, c): k for k, (r, c) in enumerate(zip(ri.tolist(), ci.tolist()))}
+            seen = set()
+            for start in idx:
+                if start in seen:
+                    continue
+                comp, stack = [], [start]
+                seen.add(start)
+                while stack:
+                    cur = stack.pop()
+                    comp.append(idx[cur])
+                    r, c = cur
+                    for nb in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+                        if nb in idx and nb not in seen:
+                            seen.add(nb)
+                            stack.append(nb)
+                if len(comp) < 9:
+                    continue
+                comp = np.array(comp)
+                towers.append((Xc[hi][comp], Zc[hi][comp], hv[comp]))
+            towers.sort(key=lambda t: -len(t[0]))
+            towers = towers[:6]
+        return {"eave": max(eave, 3.0), "rise": max(0.0, main_top - eave), "flat": flat, "towers": towers}
+
+
+def build_raised_section(mb: MeshBuilder, xs, zs, hs, axes, style: dict[str, str], pitched: bool, np) -> None:
+    """A tower or taller block measured by LiDAR: oriented box over its cells with a hip tile cap."""
+    ux, uz = axes
+    vx, vz = -uz, ux
+    u = xs * ux + zs * uz
+    v = xs * vx + zs * vz
+    u0, u1 = float(u.min()) - 0.5, float(u.max()) + 0.5
+    v0, v1 = float(v.min()) - 0.5, float(v.max()) + 0.5
+    rect = [(u0 * ux + v0 * vx, u0 * uz + v0 * vz), (u1 * ux + v0 * vx, u1 * uz + v0 * vz),
+            (u1 * ux + v1 * vx, u1 * uz + v1 * vz), (u0 * ux + v1 * vx, u0 * uz + v1 * vz)]
+    if ring_area(rect) < 0:
+        rect.reverse()
+    top = float(np.percentile(hs, 90))
+    span = min(u1 - u0, v1 - v0)
+    rise = min(span * 0.4, 5.0) if pitched else 0.0
+    eave = top - rise
+    st = dict(style, pitched="0", modern="0")
+    build_detailed_building(mb, rect, eave, max(2, int(eave / 3.8)), st, is_core=True, roof=not pitched)
+    if pitched:
+        build_tile_roof(mb, rect, [], eave, style["roof"], style["trim"], rise=rise)
+
+
 def cu_style(tags: dict[str, str], name: str, on_campus: bool, h: float) -> dict[str, str]:
     nl = name.lower()
     btype = tags.get("building", "yes").lower()
@@ -650,6 +845,9 @@ def main() -> int:
     lat0 = sum(p[0] for p in qll) / len(qll)
     lon0 = sum(p[1] for p in qll) / len(qll)
     print(f"Origin (Norlin Quad): lat={lat0:.6f}, lon={lon0:.6f}")
+    lidar = Lidar(LIDAR_PATH, lat0, lon0) if LIDAR_PATH.exists() else None
+    print("LiDAR heights:", "yes" if lidar else "no (using default height rule)")
+    lidar_used = 0
 
     def xz(nid):
         return latlon_to_xz(*nodes[nid], lat0, lon0)
@@ -800,9 +998,14 @@ def main() -> int:
         h, levels = parse_height(tags, tags.get("building", "yes"), name)
         if ring_area(ring) < 0:
             ring = list(reversed(ring))
+        meas = lidar.roof(ring) if lidar else None
+        if meas:
+            lidar_used += 1
         ec = EC_PARTS.get(nl)
         if ec:
             h, kind = ec
+            if meas:  # measured: eave for the wings, top for the towers
+                h = meas["eave"] if kind == "wing" else meas["eave"] + meas["rise"]
             seed = stable_hash(nl)
             ec_style = {"wall": CONCRETE, "trim": SANDSTONE[seed % len(SANDSTONE)], "roof": CONCRETE_ROOF,
                         "glass": "glass_rgb_2e3a46", "pitched": "0", "modern": "0"}
@@ -821,11 +1024,34 @@ def main() -> int:
         if "old main" == nl:
             style = dict(style, wall=OLD_MAIN_BRICK, roof="stone_rgb_4a4648")
         tile = style.pop("tile") == "1"
-        build_detailed_building(mb, ring, h, levels, style, is_core=on_campus(cx, cz), roof=not tile)
+        rise = None
+        if meas:
+            h = meas["eave"]
+            levels = max(1, int(round(h / 3.8)))
+            if meas["flat"]:
+                h = meas["eave"] + meas["rise"]
+                if tile:  # flat sections on campus read as light membrane behind a sandstone parapet
+                    style = dict(style, roof=FLAT_ROOF)
+                tile = False
+            else:
+                rise = meas["rise"]
+        own_roof = tile or rise is not None  # we build the roof ourselves (measured or tile hip)
+        build_detailed_building(mb, ring, h, levels, style, is_core=on_campus(cx, cz), roof=not own_roof)
         for hole in holes:
             build_courtyard_walls(mb, hole, h, style["wall"], style["trim"], style["glass"])
         if tile:
-            build_tile_roof(mb, ring, holes, h, style["roof"], style["trim"])
+            build_tile_roof(mb, ring, holes, h, style["roof"], style["trim"], rise=rise)
+        elif rise is not None and not meas["flat"]:
+            # pitched but not a campus tile building (e.g. houses on the Hill): measured hip roof
+            build_tile_roof(mb, ring, holes, h, style["roof"], style["trim"], rise=rise)
+        if meas and meas["towers"]:
+            ax = _min_rect_axes(ring)
+            axes = (ax[0], ax[1]) if ax else (1.0, 0.0)
+            sec_style = dict(style, roof=style["roof"] if style["roof"] != FLAT_ROOF else TILE_ROOFS[0])
+            for txs, tzs, ths in meas["towers"]:
+                build_raised_section(mb, txs, tzs, ths, axes, sec_style, pitched=tile or not meas["flat"],
+                                     np=lidar.np)
+            h = max(h, max(float(lidar.np.percentile(t[2], 90)) for t in meas["towers"]))
         footprints.append((name, ring, cx, cz, h))
         if name:
             named_centroids.setdefault(nl, (cx, cz, ring))
@@ -856,7 +1082,10 @@ def main() -> int:
             t = e.get("tags", {})
             if t.get("leisure") == "pitch" and "folsom" in t.get("name", "").lower():
                 pitch = way_pts(e)
-        build_stadium(mb, folsom_outer, pitch)
+        if lidar:
+            build_stadium_lidar(mb, folsom_outer, pitch, lidar)
+        else:
+            build_stadium(mb, folsom_outer, pitch)
         src = pitch or folsom_outer
         folsom_c = ((min(p[0] for p in src) + max(p[0] for p in src)) / 2,
                     (min(p[1] for p in src) + max(p[1] for p in src)) / 2)
@@ -927,7 +1156,7 @@ def main() -> int:
     size_mb = OUT_OBJ.stat().st_size / (1024 * 1024)
     print(f"Built {OUT_OBJ.relative_to(ROOT)}: {b_count} buildings, {f_count} fountains, {bench_count} benches, "
           f"{lamp_count} lamps, {t_count} trees")
-    print(f"Geometry: {nv:,} vertices, {nt:,} triangles ({size_mb:.2f} MiB)")
+    print(f"Geometry: {nv:,} vertices, {nt:,} triangles ({size_mb:.2f} MiB); LiDAR roofs for {lidar_used} buildings")
     if nv > 800000 or nt > 800000 or OUT_OBJ.stat().st_size > 24 * 1024 * 1024:
         print("ERROR: exceeds mesh.h OBJ_ITEMS/OBJ_BYTES loader limits", file=sys.stderr)
         return 1
