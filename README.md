@@ -1,23 +1,12 @@
 # ttybuffs
 
-Walk around the University of Colorado Boulder main campus in your terminal over SSH.
+Walk around CU Boulder's main campus in your terminal, over SSH, with other people.
 
 ```sh
-ssh -p 2222 localhost        # after running the server below
+ssh -p 2222 localhost      # after starting a server (see below)
 ```
 
-You spawn on Norlin Quad facing the Flatirons. The world is built 1:1 in metres from OpenStreetMap: 2,187 building footprints, campus paths, lawns, Varsity Lake, and 1,352 mapped trees. On top of that are hand-placed CU details:
-
-- red clay tile hip roofs on sandstone buildings
-- the Folsom Field stands
-- Old Main's tower
-- Macky Auditorium's twin towers
-- the Fiske Planetarium and Sommers-Bausch Observatory domes
-- the *Monarch of the Plains* bison
-
-The Flatirons and foothills are drawn as a distant skyline. Up to 64 people can walk around together and chat.
-
-This is a fork of [gl00mt1t4n/ttyworld](https://github.com/gl00mt1t4n/ttyworld) (`ttypurdue`). The C17 software renderer, the SSH server, and the multiplayer system all come from there.
+You spawn on Norlin Quad facing the Flatirons. The campus is built at 1:1 scale from OpenStreetMap outlines and building heights measured from aerial LiDAR. That covers sandstone walls, red tile roofs, Folsom Field, and about 2,000 other buildings around the quad. Up to 64 people can walk around and chat in the same world.
 
 ## Controls
 
@@ -25,82 +14,94 @@ This is a fork of [gl00mt1t4n/ttyworld](https://github.com/gl00mt1t4n/ttyworld) 
 | :--- | :--- |
 | Walk / strafe | `WASD` (double-tap `W` to sprint) |
 | Look | Arrows, `IJKL`, or mouse drag |
-| Jump / fly | `Space` (3× to fly), `C`/`F` to descend/land |
+| Jump / fly | `Space` (3× to fly), `C` / `F` to descend / land |
 | Warp | `5` Norlin Quad · `6` Old Main · `7` Folsom Field · `8` UMC · `9` Engineering Center · `0` Farrand Field |
-| Map + help | `M` (right-click the map to teleport) |
-| Time / weather / look | `1–4` day/sunset/night/live · `U` weather · `V` render mode · `P` palette · `O` GI |
+| Map | `M` (right-click the map to teleport) |
+| Time / weather / look | `1`–`4` day / sunset / night / live · `U` weather · `V` render mode · `P` palette · `O` lighting |
 | Chat / quit | `Enter` / `Q` |
 
-Kitty, WezTerm, Ghostty, and iTerm2 give the best results because they support truecolor and the Kitty keyboard protocol for smooth movement.
+Use a truecolor terminal. Kitty, WezTerm, Ghostty, and iTerm2 work best, and Kitty's keyboard protocol makes movement smoother.
 
-## Run it locally
+## Run a server
 
-macOS:
+You need a C compiler, libssh, and Python 3 with numpy.
 
 ```sh
+# macOS
 brew install libssh pkg-config
-python3 -m pip install numpy        # the bake reads the LiDAR height grid with numpy
-python3 tools/build_cuboulder.py   # bakes web/scenes/cuboulder_hd.obj + cuboulder.scene (~15 s)
-make ssh
-./ttyworld-ssh --port 2222
-ssh -p 2222 localhost
+python3 -m pip install numpy
+
+# Debian / Ubuntu
+sudo apt install gcc make libssh-dev pkg-config python3 python3-numpy
 ```
 
-On Debian or Ubuntu, use `apt install libssh-dev pkg-config python3 python3-numpy gcc make` instead.
+```sh
+make scene                  # bake scenes/cuboulder.obj + .scene (~15 s)
+make                        # build ./ttyworld-ssh
+./ttyworld-ssh --port 2222  # creates a host key on first run
+```
 
-## Deploy
+Add `--bind 127.0.0.1` to keep the server local-only. Run `./ttyworld-ssh --help` for the other options.
 
-The `Dockerfile` bakes the campus during the image build and runs only the SSH server. `fly.toml` targets [Fly.io](https://fly.io) and maps the server to port 22, so players can just run `ssh <app>.fly.dev`:
+### Deploy
+
+The `Dockerfile` bakes the campus during the image build and ships only the server and scene. `fly.toml` targets [Fly.io](https://fly.io) and exposes the server on port 22, so players connect with plain `ssh <app>.fly.dev`.
 
 ```sh
-fly launch --no-deploy --copy-config      # pick an app name
-fly volumes create ttybuffs_data --size 1 # keeps the SSH host key stable across deploys
+fly launch --no-deploy --copy-config       # choose an app name
+fly volumes create ttybuffs_data --size 1  # keeps the host key stable across deploys
 fly deploy
 ```
 
-Any small Linux VM works too: build with `make ssh`, then run `./ttyworld-ssh --port 22` under systemd.
+Any small Linux VM also works: run `./ttyworld-ssh --port 22` under systemd.
+
+## Repo layout
+
+| Path | What it is |
+| :--- | :--- |
+| `ttyworld_ssh.c` | Multiplayer SSH server: sessions, input, chat, warps, map, skyline |
+| `ttyworld.c`, `ttyworld*.h`, `font_shapes.h` | The ASCII software renderer (C17, no allocation per frame) |
+| `mesh.c`, `mesh.h` | OBJ loader |
+| `tools/build_cuboulder.py` | Campus bake: OSM + LiDAR → `scenes/cuboulder.obj` and `scenes/cuboulder.scene` |
+| `tools/geometry.py` | Shared mesh helpers (buildings, paths, benches, lamps) |
+| `tools/lidar_fetch.py`, `tools/lidar_derive.py` | Rebuild the LiDAR height grid (only needed to refresh it) |
+| `campus/cuboulder/` | Committed inputs: the OSM extract and the 1 m LiDAR grid |
+| `test_mesh.c`, `test_renderer.c` | Tests (`make test`; the renderer test runs only on Linux) |
+
+`scenes/` is generated and gitignored.
 
 ## How the campus is built
 
-`tools/build_cuboulder.py` reads two committed inputs:
+`make scene` reads two committed inputs and writes the world:
 
-- `campus/cuboulder/cuboulder_osm.json`, the pinned OpenStreetMap extract (outlines, paths, trees)
-- `campus/cuboulder/lidar_1m.npz`, 1 m grids of bare-ground elevation and structure height derived from LiDAR
+- `campus/cuboulder/cuboulder_osm.json` is a pinned OpenStreetMap extract of bbox `-105.2830,39.9985,-105.2560,40.0135`, fetched 2026-12-14. It holds building outlines, courtyards, paths, lawns, water, trees, and benches.
+- `campus/cuboulder/lidar_1m.npz` holds 1 m grids of bare-ground elevation and structure height.
 
-It writes two files:
+The output uses metres with the origin at the Norlin Quad centroid, +X east, +Y up, and +Z north.
 
-- `web/scenes/cuboulder_hd.obj` is the mesh. The origin is the Norlin Quad centroid, with +X east, +Y up, and +Z north.
-- `web/scenes/cuboulder.scene` is a small text sidecar holding the spawn point, warp points, and skyline.
+**Heights and roofs come from LiDAR.** For 2,079 of 2,187 buildings, the bake samples the height grid inside each footprint. From that it gets the eave height, whether the roof is pitched or flat, the ridge height, and any tower or wing that rises well above the main roof. Each of those becomes its own block with a hip cap. The Folsom Field stands are stepped tiers sampled straight from the grid. The other buildings are mostly hidden by tree cover in the data, and they fall back to OSM height tags or a default per building type.
 
-The extract covers the bbox `-105.2830,39.9985,-105.2560,40.0135`, fetched on 2026-12-14 as nine OSM API `map` tiles. It contains 48,108 elements, and its SHA-256 is `f54786b2…2c68`.
+**Style is authored.** Buildings on campus get the Tuscan Vernacular look: tan-to-pink Lyons sandstone, limestone trim, and red-orange clay tile roofs, with colors taken from photos. The Engineering Center gets its own treatment: board-formed concrete, staggered single-slope tile roofs, and concrete towers. Old Main's tower, Macky's towers, the Fiske and Sommers-Bausch domes, the Folsom field markings, and the *Monarch of the Plains* bison are hand-modelled on their real footprints.
 
-What's derived from the data and what's authored:
+**The skyline is approximate.** The Flatirons and foothills are hand-placed silhouettes, drawn in the sky with parallax rather than as walkable geometry. Their heights are exaggerated 1.6× so they read at the renderer's roughly 90° field of view.
 
-- **From OSM:** footprints, courtyards, paths, lawns, water, trees, and benches.
-- **From LiDAR:** for 2,079 of 2,187 buildings, the bake measures inside each footprint to get the eave height, whether the roof is pitched or flat, the ridge height, and any tower or taller section that rises well above the main roof. Taller sections become their own blocks with hip caps. The Folsom Field stands are stepped tiers sampled straight from the surface.
-- **Default heights:** the remaining buildings, where the LiDAR is mostly trees or missing, use the upstream rule in `build_purdue.parse_height`.
-- **Authored style:** buildings inside the campus boundary get the Tuscan Vernacular look: tan-to-pink Lyons sandstone, limestone trim, and red-orange tile roofs, with colors taken from campus photos. Flat sections get a light membrane roof. The Engineering Center gets its own override: gray board-formed concrete with staggered single-slope tile roofs.
-- **Authored landmarks:** low-poly additions placed on their OSM footprints (Old Main, Macky, Fiske, Sommers-Bausch, Folsom Field, the bison).
-- **Skyline:** summit positions and elevations are approximate and hand-placed, with heights exaggerated 1.6× because the renderer's ~90° field of view shrinks distant mountains. It's drawn in the sky, so you can't walk to it.
+**Known gaps:**
 
-The renderer's only change for this fork is a generic `TtyHorizon` skyline backdrop (`ttyworld.h`). The caller passes a per-azimuth skyline in layers, and the renderer paints it into empty or fully fogged sky. The SSH server recomputes the skyline from the camera position each frame, so the mountains shift with parallax as you walk.
+- The ground is flat, but the real campus climbs about 40 m to the west.
+- Folsom's metal west bleachers come out a little low, because they give noisy LiDAR returns.
 
-To refresh the map data, fetch the bbox again with the OSM API `map` call, merge the tiles, and run the bake.
+### Refreshing the LiDAR grid
 
-### LiDAR
-
-The heights come from the USGS 3DEP DRCOG 2020 LiDAR survey, the same flight the City of Boulder publishes. It's public domain, and the bake reads the `CO_DRCOG_1_2020` copy in the public `usgs-lidar-public` AWS bucket. To regenerate `lidar_1m.npz`:
+The grid is derived from the USGS 3DEP DRCOG 2020 survey, which is public domain and the same flight the City of Boulder publishes. It's read from the `CO_DRCOG_1_2020` dataset in the public `usgs-lidar-public` S3 bucket. The structure heights use only single-return points, which keeps roofs and stands but drops most tree canopy.
 
 ```sh
 python3 -m pip install numpy "laspy[lazrs]"
-python3 tools/lidar_fetch.py    # ~115M points for campus into campus/cuboulder/lidar_cache/ (1.1 GB, gitignored, ~9 min)
-python3 tools/lidar_derive.py   # writes campus/cuboulder/lidar_1m.npz (~12 MB, committed)
+python3 tools/lidar_fetch.py    # ~115M points → campus/cuboulder/lidar_cache/ (1.1 GB, gitignored, ~9 min)
+python3 tools/lidar_derive.py   # → campus/cuboulder/lidar_1m.npz (~12 MB, committed)
 ```
 
-The structure-height grid uses single-return points only. That captures roofs and stands while leaving out most tree canopy, which would otherwise read as extra roof height near trees.
+## Credits
 
-## Attribution
-
-Map data © OpenStreetMap contributors, available under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). If you publish the baked world, keep this attribution visible.
-
-Engine by the ttyworld authors, used in this fork with the upstream author's permission.
+- Engine: forked from [gl00mt1t4n/ttyworld](https://github.com/gl00mt1t4n/ttyworld) and used with the author's permission. The renderer, SSH server, and multiplayer system come from there. This fork adds a sky skyline backdrop (`TtyHorizon` in `ttyworld.h`), loads warps from the scene file, and adds the CU campus bake.
+- Map data: © OpenStreetMap contributors, under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). Keep this attribution visible if you publish the baked world.
+- Elevation data: USGS 3D Elevation Program, public domain.

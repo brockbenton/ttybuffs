@@ -8,11 +8,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /src
 COPY Makefile ttyworld.h ttyworld.c ttyworld_codec.h ttyworld_gi.h ttyworld_styles.h \
      font_shapes.h mesh.h mesh.c ttyworld_ssh.c ./
-COPY tools/build_purdue.py tools/build_cuboulder.py ./tools/
+COPY tools/geometry.py tools/build_cuboulder.py ./tools/
 COPY campus/cuboulder ./campus/cuboulder
 
 # Bake the campus mesh + scene sidecar from the pinned OSM extract, then build the server.
-RUN mkdir -p web/scenes && python3 tools/build_cuboulder.py && make ssh
+RUN python3 tools/build_cuboulder.py && make ssh
 
 FROM debian:bookworm-slim
 
@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libssh-4 \
 
 WORKDIR /app
 COPY --from=build /src/ttyworld-ssh ./ttyworld-ssh
-COPY --from=build /src/web/scenes/cuboulder_hd.obj /src/web/scenes/cuboulder.scene ./web/scenes/
+COPY --from=build /src/scenes ./scenes
 
 EXPOSE 2222
 

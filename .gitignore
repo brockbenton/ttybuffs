@@ -1,12 +1,9 @@
 *.o
-/ttyworld
+/ttyworld-ssh
 /test_mesh
 /test_renderer
-/web/ttyworld.wasm
-/ttyworld-ssh
 ttyworld_host_ed25519_key*
 .venv/
-/web/scenes/cuboulder_hd.obj
-/web/scenes/cuboulder.scene
 __pycache__/
+/scenes/
 /campus/cuboulder/lidar_cache/

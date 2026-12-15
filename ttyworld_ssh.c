@@ -6,7 +6,7 @@
  *
  * Usage:
  *   ./ttyworld-ssh [--port 2222] [--bind 0.0.0.0] [--key ttyworld_host_ed25519_key]
- *                  [--scene web/scenes/cuboulder_hd.obj] [--meta web/scenes/cuboulder.scene]
+ *                  [--scene scenes/cuboulder.obj] [--meta scenes/cuboulder.scene]
  *
  * Connect:
  *   ssh -p 2222 localhost            # CU Boulder main campus
@@ -1401,8 +1401,8 @@ int main(int argc, char **argv) {
     int port = 2222;
     const char *bind_addr = "0.0.0.0";
     const char *key_path = "ttyworld_host_ed25519_key";
-    const char *scene_obj = "web/scenes/cuboulder_hd.obj";
-    const char *scene_meta = "web/scenes/cuboulder.scene";
+    const char *scene_obj = "scenes/cuboulder.obj";
+    const char *scene_meta = "scenes/cuboulder.scene";
 
     for (int i = 1; i < argc; ++i) {
         if ((!strcmp(argv[i], "--port") || !strcmp(argv[i], "-p")) && i + 1 < argc) {
@@ -1417,7 +1417,7 @@ int main(int argc, char **argv) {
             scene_meta = argv[++i];
         } else {
             fprintf(stderr, "Usage: %s [--port 2222] [--bind 0.0.0.0] [--key ttyworld_host_ed25519_key]"
-                            " [--scene web/scenes/cuboulder_hd.obj] [--meta web/scenes/cuboulder.scene]\n", argv[0]);
+                            " [--scene scenes/cuboulder.obj] [--meta scenes/cuboulder.scene]\n", argv[0]);
             return 1;
         }
     }

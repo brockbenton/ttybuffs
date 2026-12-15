@@ -2,15 +2,15 @@
 """Bake a walkable, real-scale (1:1 m) CU Boulder main campus from an OpenStreetMap extract.
 
 Input : campus/cuboulder/cuboulder_osm.json  (ODbL, (c) OpenStreetMap contributors)
-Output: web/scenes/cuboulder_hd.obj          (triangulated OBJ with _rgb_ material tags)
-        web/scenes/cuboulder.scene           (spawn, warp landmarks, skyline backdrop)
+Output: scenes/cuboulder.obj          (triangulated OBJ with _rgb_ material tags)
+        scenes/cuboulder.scene           (spawn, warp landmarks, skyline backdrop)
 
 World frame: origin at the Norlin Quad centroid, +X east, +Y up, +Z north, metres.
 
 What is derived from OSM vs authored here:
 - Building footprints, courtyards, paths, roads, lawns, water, trees, benches: OSM.
 - Heights: OSM height / building:levels when tagged, otherwise the documented default rule
-  in build_purdue.parse_height (e.g. university 14.8 m, dormitory 16 m, house 7.2 m).
+  in geometry.parse_height (e.g. university 14.8 m, dormitory 16 m, house 7.2 m).
 - CU "Tuscan Vernacular" look (Lyons sandstone walls, red clay tile hip roofs, limestone
   trim) is an authored style rule applied to campus buildings, not per-building survey data.
 - Old Main tower, Macky towers, Fiske/Sommers-Bausch domes, Folsom Field bowl, and the
@@ -26,7 +26,7 @@ import math
 import sys
 from pathlib import Path
 
-from build_purdue import (
+from geometry import (
     MeshBuilder,
     add_bench,
     add_ribbon,
@@ -43,8 +43,8 @@ from build_purdue import (
 ROOT = Path(__file__).resolve().parent.parent
 LIDAR_PATH = ROOT / "campus/cuboulder/lidar_1m.npz"  # from tools/lidar_derive.py (USGS 3DEP, public domain)
 OSM_PATH = ROOT / "campus/cuboulder/cuboulder_osm.json"
-OUT_OBJ = ROOT / "web/scenes/cuboulder_hd.obj"
-OUT_SCENE = ROOT / "web/scenes/cuboulder.scene"
+OUT_OBJ = ROOT / "scenes/cuboulder.obj"
+OUT_SCENE = ROOT / "scenes/cuboulder.scene"
 
 CAMPUS_GROUND_ELEV_M = 1650.0  # Norlin Quad, approx. 5,410 ft; skyline heights are relative to this.
 # The ~90 degree view makes distant mountains look smaller than they feel on campus, so skyline
