@@ -85,6 +85,35 @@ static int g_hz_npts = 0;
 static HzLine g_hz_lines[HZ_MAX_LINES];
 static int g_hz_nlines = 0;
 
+/* Walkable ground: a regular grid of node heights, each square split along its (i,j)-(i+1,j+1)
+ * diagonal, matching the terrain mesh the bake writes. Without one the ground is the spawn height. */
+static const double EYE_ABOVE_GROUND = 1.75;
+static float *g_terrain = NULL;
+static int g_terrain_cols = 0, g_terrain_rows = 0, g_terrain_filled = 0;
+static double g_terrain_x0 = 0.0, g_terrain_z0 = 0.0, g_terrain_cell = 1.0;
+
+static double terrain_y(double x, double z) {
+    if (!g_terrain || g_terrain_filled < g_terrain_cols * g_terrain_rows) return 0.0;
+    double fx = (x - g_terrain_x0) / g_terrain_cell, fz = (z - g_terrain_z0) / g_terrain_cell;
+    int i = (int)floor(fx), j = (int)floor(fz);
+    if (i < 0) i = 0;
+    if (i > g_terrain_cols - 2) i = g_terrain_cols - 2;
+    if (j < 0) j = 0;
+    if (j > g_terrain_rows - 2) j = g_terrain_rows - 2;
+    double u = fx - i, v = fz - j;
+    u = u < 0.0 ? 0.0 : (u > 1.0 ? 1.0 : u);
+    v = v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
+    const float *r0 = g_terrain + (size_t)j * (size_t)g_terrain_cols, *r1 = r0 + g_terrain_cols;
+    double h00 = r0[i], h10 = r0[i + 1], h01 = r1[i], h11 = r1[i + 1];
+    if (u >= v) return h00 + (h10 - h00) * u + (h11 - h10) * v;
+    return h00 + (h11 - h01) * u + (h01 - h00) * v;
+}
+
+/* Lowest eye height allowed at (x, z): the ground plus eye height, or the flat spawn floor. */
+static double eye_floor(double x, double z, double flat_floor) {
+    return g_terrain ? terrain_y(x, z) + EYE_ABOVE_GROUND : flat_floor;
+}
+
 static const CampusLandmark *find_landmark(int key) {
     for (int i = 0; i < g_landmark_count; ++i) {
         if (g_landmarks[i].key == key) return &g_landmarks[i];
@@ -92,14 +121,14 @@ static const CampusLandmark *find_landmark(int key) {
     return NULL;
 }
 
-/* Parse the text sidecar: name / spawn / landmark / layer / line / p records. */
+/* Parse the text sidecar: name / spawn / landmark / layer / line / p / terrain / t records. */
 static void load_scene_meta(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) {
         fprintf(stderr, "[ttyworld-ssh] No scene sidecar %s (no warps or skyline)\n", path);
         return;
     }
-    char line[256];
+    char line[512];
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = '\0';
         double a, b, c, d, e, g;
@@ -119,14 +148,40 @@ static void load_scene_meta(const char *path) {
             g_hz_color[g_hz_layers++] = (TtyRGB){(unsigned char)r, (unsigned char)gg, (unsigned char)bb};
         } else if (!strcmp(line, "line") && g_hz_layers > 0 && g_hz_nlines < HZ_MAX_LINES) {
             g_hz_lines[g_hz_nlines++] = (HzLine){g_hz_layers - 1, g_hz_npts, 0};
+        } else if (sscanf(line, "terrain %lf %lf %lf %d %d", &a, &b, &c, &r, &gg) == 5 && !g_terrain &&
+                   r >= 2 && gg >= 2 && r <= 4096 && gg <= 4096 && c > 0.0) {
+            g_terrain = calloc((size_t)r * (size_t)gg, sizeof *g_terrain);
+            if (g_terrain) {
+                g_terrain_x0 = a; g_terrain_z0 = b; g_terrain_cell = c;
+                g_terrain_cols = r; g_terrain_rows = gg; g_terrain_filled = 0;
+            }
+        } else if (line[0] == 't' && line[1] == ' ' && g_terrain) {
+            const char *pch = line + 2;
+            char *end;
+            int total = g_terrain_cols * g_terrain_rows;
+            for (;;) {
+                double hv = strtod(pch, &end);
+                if (end == pch || g_terrain_filled >= total) break;
+                g_terrain[g_terrain_filled++] = (float)hv;
+                pch = end;
+            }
         } else if (sscanf(line, "p %lf %lf %lf", &a, &b, &c) == 3 && g_hz_nlines > 0 && g_hz_npts < HZ_MAX_PTS) {
             g_hz_pts[g_hz_npts++] = (HzPoint){(float)a, (float)b, (float)c};
             g_hz_lines[g_hz_nlines - 1].count++;
         }
     }
     fclose(f);
-    fprintf(stderr, "[ttyworld-ssh] %s: %d warps, %d skyline layers (%d points)\n",
-            g_campus_name, g_landmark_count, g_hz_layers, g_hz_npts);
+    if (g_terrain && g_terrain_filled < g_terrain_cols * g_terrain_rows) {
+        fprintf(stderr, "[ttyworld-ssh] Terrain grid incomplete (%d of %d heights); using flat ground\n",
+                g_terrain_filled, g_terrain_cols * g_terrain_rows);
+        free(g_terrain);
+        g_terrain = NULL;
+    }
+    for (int i = 0; i < g_landmark_count; ++i)
+        g_landmarks[i].ty = eye_floor(g_landmarks[i].tx, g_landmarks[i].tz, g_landmarks[i].ty);
+    fprintf(stderr, "[ttyworld-ssh] %s: %d warps, %d skyline layers (%d points), %s\n",
+            g_campus_name, g_landmark_count, g_hz_layers, g_hz_npts,
+            g_terrain ? "terrain ground" : "flat ground");
 }
 
 /* Project the skyline polylines into per-azimuth tangent-of-elevation bins for this camera. */
@@ -329,7 +384,7 @@ static int load_shared_scene(SharedScene *sc, const char *id, const char *label,
         int mx = (int)(((v.x - (sc->map_cx - sc->map_half)) / (2.0 * sc->map_half)) * (double)MAP_W);
         int mz = MAP_H - 1 - (int)(((v.z - (sc->map_cz - sc->map_half)) / (2.0 * sc->map_half)) * (double)MAP_H);
         if (mx < 0 || mx >= MAP_W || mz < 0 || mz >= MAP_H) continue;
-        double h = (v.y - mny) * inv_y;
+        double h = g_terrain ? (v.y - terrain_y(v.x, v.z)) / 80.0 : (v.y - mny) * inv_y;
         unsigned char lv = h > 0.28 ? 3 : (h > 0.04 ? 2 : 1);
         size_t mi = (size_t)mz * MAP_W + (size_t)mx;
         if (lv > sc->map_lvl[mi]) {
@@ -726,7 +781,8 @@ static void *client_thread(void *arg) {
                                 double wz = (sc->map_cz - sc->map_half) + (((MAP_H - 1 - ry) + 0.5) / (double)MAP_H) * (2.0 * sc->map_half);
                                 view.target.x = wx;
                                 view.target.z = wz;
-                                if (!flying) { view.target.y = floor_y; on_ground = 1; jumps_used = 0; }
+                                if (!flying) { view.target.y = eye_floor(wx, wz, floor_y); on_ground = 1; jumps_used = 0; }
+                                else if (view.target.y < eye_floor(wx, wz, floor_y)) view.target.y = eye_floor(wx, wz, floor_y);
                                 vel_x = vel_y = vel_z = 0.0;
                                 map_open = 0;
                                 hist.prev_width = 0; sent_w = 0;
@@ -962,8 +1018,9 @@ static void *client_thread(void *arg) {
             double prev_y = view.target.y;
             TtyVertex np = tty_collide_player(sc->mesh, &local_grid, view.target,
                                               (TtyVertex){dx, dy, dz}, 0.26, 1.60, flying ? 0.0 : 0.45);
-            if (np.y < floor_y) {
-                np.y = floor_y;
+            double ground_eye = eye_floor(np.x, np.z, floor_y);
+            if (np.y < ground_eye) {
+                np.y = ground_eye;
                 if (flying && dy < 0.0) flying = 0;
                 vel_y = 0.0; on_ground = 1; jumps_used = 0;
             } else if (dy < 0.0 && np.y > prev_y + dy + 1e-4) {
@@ -971,7 +1028,7 @@ static void *client_thread(void *arg) {
                 vel_y = 0.0; on_ground = 1; jumps_used = 0;
             } else if (!flying) {
                 if (dy > 0.0 && np.y < prev_y + dy - 1e-4) vel_y = 0.0;
-                else if (fabs(np.y - floor_y) > 1e-4) on_ground = 0;
+                else if (fabs(np.y - ground_eye) > 1e-4) on_ground = 0;
             }
             /* Keep player inside world map bounds (and cap flight ceiling at 180m) */
             double b_pad = sc->map_half * 0.94;
@@ -979,7 +1036,7 @@ static void *client_thread(void *arg) {
             else if (np.x > sc->map_cx + b_pad) { np.x = sc->map_cx + b_pad; vel_x = 0.0; }
             if (np.z < sc->map_cz - b_pad) { np.z = sc->map_cz - b_pad; vel_z = 0.0; }
             else if (np.z > sc->map_cz + b_pad) { np.z = sc->map_cz + b_pad; vel_z = 0.0; }
-            if (np.y > 180.0) { np.y = 180.0; if (vel_y > 0.0) vel_y = 0.0; }
+            if (np.y > ground_eye + 180.0) { np.y = ground_eye + 180.0; if (vel_y > 0.0) vel_y = 0.0; }
             view.target = np;
             active_until = now + 0.2;
         }

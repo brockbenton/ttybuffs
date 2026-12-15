@@ -3,8 +3,8 @@
 
 #include "ttyworld.h"
 
-#define OBJ_BYTES (24u * 1024u * 1024u)
-#define OBJ_ITEMS 800000u
+#define OBJ_BYTES (64u * 1024u * 1024u)
+#define OBJ_ITEMS 1500000u
 
 typedef struct {
     TtyVertex vertices[OBJ_ITEMS];

@@ -36,7 +36,7 @@ sudo apt install gcc make libssh-dev pkg-config python3 python3-numpy
 ```
 
 ```sh
-make scene                  # bake scenes/cuboulder.obj + .scene (~15 s)
+make scene                  # bake scenes/cuboulder.obj + .scene (~20 s)
 make                        # build ./ttyworld-ssh
 ./ttyworld-ssh --port 2222  # creates a host key on first run
 ```
@@ -77,18 +77,17 @@ Any small Linux VM also works: run `./ttyworld-ssh --port 22` under systemd.
 - `campus/cuboulder/cuboulder_osm.json` is a pinned OpenStreetMap extract of bbox `-105.2830,39.9985,-105.2560,40.0135`, fetched 2026-12-14. It holds building outlines, courtyards, paths, lawns, water, trees, and benches.
 - `campus/cuboulder/lidar_1m.npz` holds 1 m grids of bare-ground elevation and structure height.
 
-The output uses metres with the origin at the Norlin Quad centroid, +X east, +Y up, and +Z north.
+The output uses metres with the origin at the Norlin Quad centroid, +X east, +Y up, and +Z north. Y = 0 is the ground at Norlin Quad (1,651 m above sea level).
 
-**Heights and roofs come from LiDAR.** For 2,079 of 2,187 buildings, the bake samples the height grid inside each footprint. From that it gets the eave height, whether the roof is pitched or flat, the ridge height, and any tower or wing that rises well above the main roof. Each of those becomes its own block with a hip cap. The Folsom Field stands are stepped tiers sampled straight from the grid. The other buildings are mostly hidden by tree cover in the data, and they fall back to OSM height tags or a default per building type.
+**The ground comes from LiDAR.** The bare-earth grid is smoothed onto an 8 m terrain mesh, so campus slopes down to the east (Folsom's field sits about 25 m below Norlin Quad) and climbs west toward the Hill and the mesa. Lawns, paths, and water are clipped onto that surface, buildings stand at the average ground under their footprint with walls reaching down to the slope, and the scene file carries the same grid so the server keeps players on the ground.
+
+**Heights and roofs come from LiDAR.** For 2,079 of 2,187 buildings, the bake samples the height grid inside each footprint. From that it gets the eave height, whether the roof is pitched or flat, the ridge height, and any tower or wing that rises well above the main roof. Each of those becomes its own block with a hip cap. The Folsom Field stands are stepped tiers at their surveyed elevations. Folsom is a bowl, so its lower seating is dug into the hillside and counts as ground in the survey; the tiers use the full surface (ground plus structure) so both sides come out at their real height. The other buildings are mostly hidden by tree cover in the data, and they fall back to OSM height tags or a default per building type.
 
 **Style is authored.** Buildings on campus get the Tuscan Vernacular look: tan-to-pink Lyons sandstone, limestone trim, and red-orange clay tile roofs, with colors taken from photos. The Engineering Center gets its own treatment: board-formed concrete, staggered single-slope tile roofs, and concrete towers. Old Main's tower, Macky's towers, the Fiske and Sommers-Bausch domes, the Folsom field markings, and the *Monarch of the Plains* bison are hand-modelled on their real footprints.
 
 **The skyline is approximate.** The Flatirons and foothills are hand-placed silhouettes, drawn in the sky with parallax rather than as walkable geometry. Their heights are exaggerated 1.6× so they read at the renderer's roughly 90° field of view.
 
-**Known gaps:**
-
-- The ground is flat, but the real campus climbs about 40 m to the west.
-- Folsom's metal west bleachers come out a little low, because they give noisy LiDAR returns.
+**Known gaps:** the terrain is smoothed to 8 m, so stairs, retaining walls, and curbs are ramps rather than steps.
 
 ### Refreshing the LiDAR grid
 
