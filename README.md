@@ -57,7 +57,7 @@ Any small Linux VM also works: run `./ttyworld-ssh --port 22` under systemd.
 
 ### Make a video
 
-`tools/record_video.py` renders an ~18 s, 60 fps 1080p trailer: golden hour on Norlin Quad with players walking past, a flight over the roofs into Folsom Field, and the Engineering Center at night. It drives the server's headless `--record` mode, so the frames come from the same renderer players see, and it's deterministic.
+`tools/record_video.py` renders an 18 s, 60 fps 1080p trailer as one continuous take: golden hour on Norlin Quad with players walking past, a rising flight over the roofs and down into Folsom Field, then the Engineering Center as night falls, with the title building over the moving shot. It drives the server's headless `--record` mode, so the frames come from the same renderer players see, and it's deterministic.
 
 ```sh
 make && make scene

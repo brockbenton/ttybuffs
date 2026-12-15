@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the ttybuffs trailer: a deterministic ~18 s, 60 fps MP4 of the campus.
+"""Render the ttybuffs trailer: a deterministic 18 s, 60 fps MP4 of the campus.
 
 Each shot streams camera poses into `./ttyworld-ssh --record COLS ROWS` (the same renderer and sky
 players see), composites the glyph cells into pixels, and pipes them to ffmpeg.
@@ -8,8 +8,9 @@ players see), composites the glyph cells into pixels, and pipes them to ffmpeg.
     python3 -m pip install numpy pillow imageio-ffmpeg   # or have ffmpeg on PATH
     python3 tools/record_video.py --out ttybuffs.mp4
 
-Shots: golden hour on Norlin Quad with players walking past, a flight east over the red roofs into
-Folsom Field, the Engineering Center from dusk into night, then a title card.
+One continuous take: golden hour on Norlin Quad with players walking past, lift off and bank over
+the red roofs, look down into Folsom Field's bowl, then glide to the Engineering Center as night
+falls while the title builds over the moving shot.
 """
 
 from __future__ import annotations
@@ -84,86 +85,84 @@ def ease(t: float) -> float:
     return t * t * (3.0 - 2.0 * t)
 
 
-def lerp(a, b, t):
-    return a + (b - a) * t
+# ----------------------------------------------------------------------------- the take
+# One continuous camera move. Keyframes: (seconds, x, z, metres above ground, yaw, pitch).
+# Yaw is unwrapped (it keeps increasing through south so the camera banks left, not right).
+# World frame: +X east, +Z north; forward = (-sin yaw, cos yaw); positive pitch looks up.
+
+DURATION = 18.0
+TITLE_AT = 14.6
+
+KEYS = [
+    (0.0, 137.0, 34.0, 1.75, 2.45, 0.04),    # Norlin Quad, facing the Flatirons at golden hour
+    (3.6, 129.0, 24.5, 2.0, 2.41, 0.07),     # walk forward as players pass
+    (6.6, 195.0, 2.0, 38.0, 3.45, -0.06),    # lift off, banking left through south
+    (9.2, 385.0, 42.0, 64.0, 4.62, -0.30),   # east over the red roofs
+    (11.6, 505.0, 36.0, 58.0, 5.50, -0.64),  # over Folsom's bowl, looking down onto the field
+    (14.6, 700.0, -28.0, 42.0, 4.10, -0.15), # swing toward the Engineering Center at dusk
+    (18.0, 792.0, -70.0, 27.0, 3.80, -0.02), # settle on the towers as night falls
+]
+HOURS = [(0.0, 17.25), (6.6, 17.55), (11.6, 18.1), (14.6, 18.85), (18.0, 20.3)]
+
+WALKERS = [  # players on the quad: (metres ahead, metres right, heading offset, speed m/s, shirt)
+    (16.0, -9.0, 0.35, 1.5, (207, 184, 124)),
+    (24.0, 6.0, math.pi - 0.2, 1.4, (30, 30, 34)),
+    (34.0, -2.5, -0.15, 1.3, (176, 62, 52)),
+]
 
 
-def look_yaw(px, pz, tx, tz) -> float:
-    return math.atan2(-(tx - px), tz - pz)
+def smooth_curve(ts, ys):
+    """Monotone cubic (PCHIP) through (ts, ys): smooth, never overshoots a keyframe, and starts and
+    ends at rest so the move eases in and out."""
+    n = len(ts)
+    h = [ts[i + 1] - ts[i] for i in range(n - 1)]
+    dl = [(ys[i + 1] - ys[i]) / h[i] for i in range(n - 1)]
+    m = [0.0] * n
+    for i in range(1, n - 1):
+        if dl[i - 1] * dl[i] > 0:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / dl[i - 1] + w2 / dl[i])
+
+    def f(t):
+        i = min(max(int(np.searchsorted(ts, t)) - 1, 0), n - 2)
+        u = (t - ts[i]) / h[i]
+        u = min(max(u, 0.0), 1.0)
+        h00, h10 = 2 * u ** 3 - 3 * u ** 2 + 1, u ** 3 - 2 * u ** 2 + u
+        h01, h11 = -2 * u ** 3 + 3 * u ** 2, u ** 3 - u ** 2
+        return h00 * ys[i] + h10 * h[i] * m[i] + h01 * ys[i + 1] + h11 * h[i] * m[i + 1]
+    return f
 
 
-def unwrap_to(a: float, ref: float) -> float:
-    return ref + math.remainder(a - ref, math.tau)
-
-
-# ----------------------------------------------------------------------------- shots
-# Each shot returns a list of frames: (x, y, z, yaw, pitch, hour, [avatars]).
-
-def shot_quad(g: Ground, n: int):
-    """Golden hour on Norlin Quad looking toward the Flatirons; three players walk past."""
+def take(g: Ground, fps: int):
+    ts = [k[0] for k in KEYS]
+    fx, fz, falt, fyaw, fpitch = (smooth_curve(ts, [k[j] for k in KEYS]) for j in range(1, 6))
+    fhour = smooth_curve([h[0] for h in HOURS], [h[1] for h in HOURS])
     sx, _, sz, syaw, _ = g.spawn
-    fx, fz = -math.sin(syaw), math.cos(syaw)  # forward
-    rx, rz = math.cos(syaw), math.sin(syaw)   # right
-    walkers = [  # (start along-forward, start sideways, heading offset, speed, shirt)
-        (16.0, -9.0, 0.35, 1.5, (207, 184, 124)),
-        (24.0, 6.0, math.pi - 0.2, 1.4, (30, 30, 34)),
-        (34.0, -2.5, -0.15, 1.3, (176, 62, 52)),
-    ]
-    out = []
-    for k in range(n):
-        t = k / (n - 1)
-        e = ease(t)
-        d = lerp(0.0, 14.0, e)
-        x, z = sx + fx * d, sz + fz * d
-        yaw = syaw + lerp(-0.10, 0.06, e)
-        pitch = lerp(0.03, 0.09, e)
+    ax, az = -math.sin(syaw), math.cos(syaw)
+    bx, bz = math.cos(syaw), math.sin(syaw)
+
+    def ground(x, z, alt):
+        # near the ground follow it exactly; higher up follow a 40 m average so the camera doesn't bob
+        if alt < 4.0:
+            return g.y(x, z)
+        avg = sum(g.y(x + 40 * math.cos(k * math.tau / 8), z + 40 * math.sin(k * math.tau / 8))
+                  for k in range(8)) / 8
+        w = min(1.0, (alt - 4.0) / 12.0)
+        return g.y(x, z) * (1 - w) + avg * w
+
+    frames = []
+    for k in range(int(round(DURATION * fps))):
+        t = k / fps
+        x, z, alt = fx(t), fz(t), max(1.75, falt(t))
         av = []
-        secs = k / 60.0
-        for a, b, hoff, spd, shirt in walkers:
-            hx, hz = -math.sin(syaw + hoff), math.cos(syaw + hoff)
-            wx = sx + fx * a + rx * b + hx * spd * secs
-            wz = sz + fz * a + rz * b + hz * spd * secs
-            av.append((wx, g.y(wx, wz) + 1.60, wz, syaw + hoff, secs * spd * 2.2, shirt))
-        out.append((x, g.y(x, z) + EYE, z, yaw, pitch, lerp(17.25, 17.5, t), av))
-    return out
-
-
-def shot_flight(g: Ground, n: int):
-    """Lift off the quad and fly east over the roofs, ending above Folsom Field looking into the bowl."""
-    p0 = (60.0, 30.0)
-    p1 = (300.0, 20.0)
-    p2 = (470.0, 40.0)
-    folsom = (558.0, 89.0)
-    out = []
-    for k in range(n):
-        t = k / (n - 1)
-        e = ease(t)
-        # quadratic Bezier over the campus
-        x = (1 - e) ** 2 * p0[0] + 2 * (1 - e) * e * p1[0] + e * e * p2[0]
-        z = (1 - e) ** 2 * p0[1] + 2 * (1 - e) * e * p1[1] + e * e * p2[1]
-        alt = lerp(4.0, 62.0, ease(min(1.0, t * 1.6)))
-        y = g.y(x, z) + alt
-        yaw_east = -math.pi / 2
-        yaw_f = look_yaw(x, z, *folsom)
-        yaw = lerp(yaw_east, unwrap_to(yaw_f, yaw_east), ease(max(0.0, (t - 0.35) / 0.65)))
-        pitch = lerp(0.02, -0.42, ease(max(0.0, (t - 0.2) / 0.8)))
-        out.append((x, y, z, yaw, pitch, lerp(18.05, 18.35, t), []))
-    return out
-
-
-def shot_engineering(g: Ground, n: int):
-    """Slow orbit around the Engineering Center towers as dusk turns to night."""
-    cx, cz = 868.0, -151.0
-    r = 150.0
-    out = []
-    for k in range(n):
-        t = k / (n - 1)
-        a = lerp(math.pi * 0.62, math.pi * 0.38, ease(t))  # north side, sweeping west -> east
-        x, z = cx + r * math.cos(a), cz + r * math.sin(a)
-        y = g.y(x, z) + lerp(14.0, 22.0, t)
-        yaw = look_yaw(x, z, cx, cz)
-        out.append((x, y, z, yaw, 0.04, lerp(19.1, 20.4, ease(t)), []))
-    return out
+        if t < 8.0:
+            for a, b, hoff, spd, shirt in WALKERS:
+                hx, hz = -math.sin(syaw + hoff), math.cos(syaw + hoff)
+                wx = sx + ax * a + bx * b + hx * spd * t
+                wz = sz + az * a + bz * b + hz * spd * t
+                av.append((wx, g.y(wx, wz) + 1.60, wz, syaw + hoff, t * spd * 2.2, shirt))
+        frames.append((x, ground(x, z, alt) + alt, z, fyaw(t), fpitch(t), fhour(t), av))
+    return frames
 
 
 # ----------------------------------------------------------------------------- rendering
@@ -219,23 +218,41 @@ def render_shot(frames, args, atlas, emit, preroll: int = 12):
     proc.wait()
 
 
-def title_overlay(w: int, h: int) -> tuple[np.ndarray, np.ndarray]:
-    """RGBA layer for the end card."""
-    fp = font_path()
-    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    big = ImageFont.truetype(fp, h // 7)
-    mid = ImageFont.truetype(fp, h // 26)
-    small = ImageFont.truetype(fp, h // 34)
+class Title:
+    """End card that builds over the moving shot: a soft bottom gradient, then the name, tagline and
+    link rising into place one after another."""
 
-    def center(text, font, y, fill):
-        tw = d.textlength(text, font=font)
-        d.text(((w - tw) / 2, y), text, font=font, fill=fill)
-    center("ttybuffs", big, h * 0.30, GOLD + (255,))
-    center("CU Boulder, walkable in your terminal over SSH", mid, h * 0.52, (236, 232, 222, 255))
-    center("github.com/brockbenton/ttybuffs", small, h * 0.62, (170, 166, 158, 255))
-    arr = np.asarray(im, dtype=np.float32)
-    return arr[..., :3], arr[..., 3:] / 255.0
+    def __init__(self, w: int, h: int):
+        fp = font_path()
+        self.w, self.h = w, h
+        self.lines = []  # (rgba array, x, y, delay seconds)
+        specs = [("ttybuffs", ImageFont.truetype(fp, h // 8), GOLD, 0.62, 0.0),
+                 ("CU Boulder, walkable in your terminal over SSH", ImageFont.truetype(fp, h // 28),
+                  (238, 234, 224), 0.775, 0.25),
+                 ("github.com/brockbenton/ttybuffs", ImageFont.truetype(fp, h // 38), (176, 172, 164), 0.845, 0.5)]
+        for text, font, col, ycenter, delay in specs:
+            l, t, r, b = font.getbbox(text)
+            im = Image.new("RGBA", (r - l + 8, b - t + 8), (0, 0, 0, 0))
+            ImageDraw.Draw(im).text((4 - l, 4 - t), text, font=font, fill=col + (255,))
+            arr = np.asarray(im, dtype=np.float32)
+            self.lines.append((arr, (w - arr.shape[1]) // 2, int(h * ycenter - arr.shape[0] / 2), delay))
+        yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None, None]
+        self.shade = np.clip((yy - 0.38) / 0.62, 0.0, 1.0) ** 1.6 * 0.82  # darkens toward the bottom
+
+    def apply(self, img: np.ndarray, t: float) -> np.ndarray:
+        """t = seconds since the title started."""
+        out = img * (1.0 - self.shade * ease(min(1.0, t / 0.9)))
+        for arr, x, y, delay in self.lines:
+            u = min(1.0, max(0.0, (t - delay) / 0.7))
+            if u <= 0.0:
+                continue
+            e = 1 - (1 - u) ** 3  # ease-out
+            dy = int(round((1.0 - e) * self.h * 0.025))
+            a = arr[..., 3:] / 255.0 * e
+            ys, xs = y + dy, x
+            region = out[ys:ys + arr.shape[0], xs:xs + arr.shape[1]]
+            region[:] = region * (1 - a) + arr[..., :3] * a
+        return out
 
 
 def main() -> int:
@@ -245,7 +262,6 @@ def main() -> int:
     ap.add_argument("--rows", type=int, default=54)
     ap.add_argument("--cell", default="10x20", help="pixel size of one character cell (WxH)")
     ap.add_argument("--fps", type=int, default=60)
-    ap.add_argument("--speed", type=float, default=1.0, help="<1 for a quicker low-res test")
     args = ap.parse_args()
     if not (ROOT / "ttyworld-ssh").exists() or not SCENE.exists():
         sys.exit("build first: make && make scene")
@@ -253,56 +269,33 @@ def main() -> int:
     cw, ch = (int(v) for v in args.cell.split("x"))
     atlas = build_atlas(cw, ch)
     W, H = args.cols * cw, args.rows * ch
-    g = Ground(SCENE)
-    fps = args.fps
-    sec = lambda s: max(2, int(round(s * fps * args.speed)))  # noqa: E731
-    shots = [shot_quad(g, sec(5.0)), shot_flight(g, sec(5.5)), shot_engineering(g, sec(5.0))]
-    title_n = sec(2.8)
-    fade_n = max(1, int(0.3 * fps * args.speed))
+    frames = take(Ground(SCENE), args.fps)
+    title = Title(W, H)
+    n = len(frames)
+    fade_in, fade_out = int(0.5 * args.fps), int(0.7 * args.fps)
 
     ff = subprocess.Popen([find_ffmpeg(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                           "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", "medium",
+                           "-s", f"{W}x{H}", "-r", str(args.fps), "-i", "-", "-c:v", "libx264", "-preset", "medium",
                            "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", args.out],
                           stdin=subprocess.PIPE)
     assert ff.stdin
-    last = [None]
+    idx = [0]
 
-    def writer(n_total, fade_in=True, fade_out=True):
-        idx = [0]
+    def emit(img):
+        k = idx[0]
+        t = k / args.fps
+        if t >= TITLE_AT:
+            img = title.apply(img, t - TITLE_AT)
+        gain = min(1.0, (k + 1) / fade_in, (n - k) / fade_out)
+        ff.stdin.write(np.clip(img * gain + 0.5, 0, 255).astype(np.uint8).tobytes())
+        idx[0] += 1
 
-        def emit(img):
-            k = idx[0]
-            gain = 1.0
-            if fade_in and k < fade_n:
-                gain = (k + 1) / fade_n
-            if fade_out and k >= n_total - fade_n:
-                gain = min(gain, (n_total - k) / fade_n)
-            out = np.clip(img * gain + 0.5, 0, 255).astype(np.uint8)
-            last[0] = img
-            ff.stdin.write(out.tobytes())
-            idx[0] += 1
-        return emit
-
-    for i, frames in enumerate(shots):
-        print(f"shot {i + 1}/{len(shots)}: {len(frames)} frames", flush=True)
-        render_shot(frames, args, atlas, writer(len(frames), fade_in=True, fade_out=(i < len(shots) - 1)))
-
-    # End card over the darkened last frame of the night shot.
-    rgb, alpha = title_overlay(W, H)
-    base = last[0]
-    for k in range(title_n):
-        t = min(1.0, k / (0.5 * fps * args.speed))
-        dim = base * lerp(1.0, 0.35, ease(t))
-        a = alpha * ease(t)
-        out = dim * (1 - a) + rgb * a
-        if k >= title_n - fade_n:
-            out = out * ((title_n - k) / fade_n)
-        ff.stdin.write(np.clip(out + 0.5, 0, 255).astype(np.uint8).tobytes())
+    print(f"rendering {n} frames ({n / args.fps:.1f} s, one continuous take)", flush=True)
+    render_shot(frames, args, atlas, emit)
     ff.stdin.close()
     if ff.wait() != 0:
         return 1
-    total = sum(len(s) for s in shots) + title_n
-    print(f"Wrote {args.out}: {W}x{H}, {total / fps / args.speed:.1f} s")
+    print(f"Wrote {args.out}: {W}x{H} @ {args.fps} fps, {n / args.fps:.1f} s")
     return 0
 
 
