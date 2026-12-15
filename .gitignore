@@ -1,7 +1,6 @@
 *.o
+/build/
 /ttyworld-ssh
-/test_mesh
-/test_renderer
 ttyworld_host_ed25519_key*
 .venv/
 __pycache__/

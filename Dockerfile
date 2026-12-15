@@ -5,9 +5,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc make libssh-dev pkg-config python3 python3-numpy ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /src
-COPY Makefile ttyworld.h ttyworld.c ttyworld_codec.h ttyworld_gi.h ttyworld_styles.h \
-     font_shapes.h mesh.h mesh.c ttyworld_ssh.c ./
+WORKDIR /work
+COPY Makefile ./
+COPY src ./src
 COPY tools/geometry.py tools/build_cuboulder.py ./tools/
 COPY campus/cuboulder ./campus/cuboulder
 
@@ -20,8 +20,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libssh-4 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY --from=build /src/ttyworld-ssh ./ttyworld-ssh
-COPY --from=build /src/scenes ./scenes
+COPY --from=build /work/ttyworld-ssh ./ttyworld-ssh
+COPY --from=build /work/scenes ./scenes
 
 EXPOSE 2222
 

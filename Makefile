@@ -1,36 +1,45 @@
 CFLAGS ?= -O3 -std=c17 -Wall -Wextra -Wpedantic
+CPPFLAGS += -Isrc
 LDLIBS += -lm
 PYTHON ?= python3
 LIBSSH_FLAGS := $(shell pkg-config --cflags --libs libssh 2>/dev/null || echo -I/usr/local/include -L/usr/local/lib -lssh)
+
+HEADERS := $(wildcard src/*.h)
 
 .PHONY: all ssh scene test clean
 all: ssh
 
 ssh: ttyworld-ssh
 
-ttyworld-ssh: ttyworld_ssh.c ttyworld.o mesh.o ttyworld.h mesh.h
-	$(CC) $(CFLAGS) ttyworld_ssh.c ttyworld.o mesh.o -pthread $(LIBSSH_FLAGS) $(LDLIBS) -o $@
+ttyworld-ssh: src/ttyworld_ssh.c build/ttyworld.o build/mesh.o $(HEADERS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) src/ttyworld_ssh.c build/ttyworld.o build/mesh.o -pthread $(LIBSSH_FLAGS) $(LDLIBS) -o $@
 
-ttyworld.o: ttyworld.c ttyworld.h font_shapes.h ttyworld_codec.h ttyworld_gi.h ttyworld_styles.h
-mesh.o: mesh.c mesh.h
+build/%.o: src/%.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/%.o: tests/%.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build:
+	mkdir -p build
 
 # Bake scenes/cuboulder.obj + scenes/cuboulder.scene from the committed OSM + LiDAR inputs.
 scene:
 	$(PYTHON) tools/build_cuboulder.py
 
-test_mesh: mesh.o test_mesh.o
+build/test_mesh: build/mesh.o build/test_mesh.o
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 # test_renderer checks for allocations with GNU ld --wrap, so it only links on Linux.
-test_renderer: ttyworld.o test_renderer.o
+build/test_renderer: build/ttyworld.o build/test_renderer.o
 	$(CC) $(LDFLAGS) $^ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc $(LDLIBS) -o $@
 
-test: test_mesh
-	./test_mesh
+test: build/test_mesh
+	./build/test_mesh
 ifeq ($(shell uname),Linux)
-test: test_renderer
-	./test_renderer
+test: build/test_renderer
+	./build/test_renderer
 endif
 
 clean:
-	rm -f *.o ttyworld-ssh test_mesh test_renderer
+	rm -rf build ttyworld-ssh

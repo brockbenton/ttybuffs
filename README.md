@@ -59,16 +59,16 @@ Any small Linux VM also works: run `./ttyworld-ssh --port 22` under systemd.
 
 | Path | What it is |
 | :--- | :--- |
-| `ttyworld_ssh.c` | Multiplayer SSH server: sessions, input, chat, warps, map, skyline |
-| `ttyworld.c`, `ttyworld*.h`, `font_shapes.h` | The ASCII software renderer (C17, no allocation per frame) |
-| `mesh.c`, `mesh.h` | OBJ loader |
+| `src/ttyworld_ssh.c` | Multiplayer SSH server: sessions, input, chat, warps, map, skyline |
+| `src/ttyworld.c`, `src/ttyworld*.h`, `src/font_shapes.h` | The ASCII software renderer (C17, no allocation per frame) |
+| `src/mesh.c`, `src/mesh.h` | OBJ loader |
+| `tests/` | `make test` (the renderer test only links on Linux) |
 | `tools/build_cuboulder.py` | Campus bake: OSM + LiDAR → `scenes/cuboulder.obj` and `scenes/cuboulder.scene` |
 | `tools/geometry.py` | Shared mesh helpers (buildings, paths, benches, lamps) |
 | `tools/lidar_fetch.py`, `tools/lidar_derive.py` | Rebuild the LiDAR height grid (only needed to refresh it) |
 | `campus/cuboulder/` | Committed inputs: the OSM extract and the 1 m LiDAR grid |
-| `test_mesh.c`, `test_renderer.c` | Tests (`make test`; the renderer test runs only on Linux) |
 
-`scenes/` is generated and gitignored.
+`scenes/` (baked world) and `build/` (objects, test binaries) are generated and gitignored.
 
 ## How the campus is built
 
@@ -102,6 +102,6 @@ python3 tools/lidar_derive.py   # → campus/cuboulder/lidar_1m.npz (~12 MB, com
 
 ## Credits
 
-- Engine: forked from [gl00mt1t4n/ttyworld](https://github.com/gl00mt1t4n/ttyworld) and used with the author's permission. The renderer, SSH server, and multiplayer system come from there. This fork adds a sky skyline backdrop (`TtyHorizon` in `ttyworld.h`), loads warps from the scene file, and adds the CU campus bake.
+- Engine: forked from [gl00mt1t4n/ttyworld](https://github.com/gl00mt1t4n/ttyworld) and used with the author's permission. The renderer, SSH server, and multiplayer system come from there. This fork adds a sky skyline backdrop (`TtyHorizon` in `src/ttyworld.h`), loads warps from the scene file, and adds the CU campus bake.
 - Map data: © OpenStreetMap contributors, under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). Keep this attribution visible if you publish the baked world.
 - Elevation data: USGS 3D Elevation Program, public domain.
