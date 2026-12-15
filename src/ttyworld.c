@@ -2564,7 +2564,7 @@ void tty_sim_sky(double real_seconds, int time_mode, int weather_mode, TtySkySta
         double phase = (hour - 6.0) * (pi / 12.0); /* 0 at sunrise, pi/2 noon, pi sunset */
         double elev = sin(phase);
         double az = cos(phase);
-        out->sun_dir = (TtyVertex){-az * 4.0, fmax(0.35, elev * 3.8), -1.8};
+        out->sun_dir = (TtyVertex){az * 4.0, fmax(0.35, elev * 3.8), -1.8}; /* rises east (+X), sets west */
         float day_t = clamp01((float)((elev + 0.12) * 1.4));
         float dusk_t = clamp01(1.0f - abs_f((float)elev) * 2.8f);
         float night_t = clamp01((float)((-elev + 0.08) * 2.2));

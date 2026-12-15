@@ -6,3 +6,4 @@ ttyworld_host_ed25519_key*
 __pycache__/
 /scenes/
 /campus/cuboulder/lidar_cache/
+*.mp4

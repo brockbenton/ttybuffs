@@ -1454,12 +1454,134 @@ static int ensure_host_key(const char *key_path) {
     return system(cmd) == 0;
 }
 
+/* Headless recorder for videos: `ttyworld-ssh --record COLS ROWS` reads one camera pose per frame
+ * from stdin and writes each rendered frame to stdout through the same pipeline players see.
+ *   f <x> <y> <z> <yaw> <pitch> <hour> <avatars>      then <avatars> lines of
+ *   a <x> <y> <z> <yaw> <walk_phase> <r> <g> <b>
+ * Output per frame: cols*rows glyph bytes, then cols*rows RGB foreground, then RGB background. */
+static int record_main(int cols, int rows) {
+    if (g_scene_count == 0 || cols < 20 || rows < 8 || cols > 1000 || rows > 400) return 1;
+    SharedScene *sc = &g_scenes[0];
+    size_t cells = (size_t)cols * (size_t)rows, nsub = cells * TTY_SUB_X * TTY_SUB_Y;
+    char *glyphs = malloc(cells);
+    double *depth = malloc(cells * sizeof *depth);
+    TtyRGB *fg = malloc(cells * sizeof *fg), *bg = malloc(cells * sizeof *bg);
+    double *sub_d = malloc(nsub * sizeof *sub_d);
+    unsigned *sub_f = malloc(nsub * sizeof *sub_f);
+    TtyRGB *sub_c = malloc(nsub * sizeof *sub_c);
+    float *br = malloc(cells * sizeof *br), *bgc = malloc(cells * sizeof *bgc), *bb = malloc(cells * sizeof *bb);
+    char *prev_g = malloc(cells);
+    double *prev_d = malloc(cells * sizeof *prev_d);
+    TtyRGB *prev_fg = malloc(cells * sizeof *prev_fg), *prev_bg = malloc(cells * sizeof *prev_bg);
+    TtyProjVert *vcache = malloc(sc->max_vi * sizeof *vcache);
+    unsigned *vstamp = calloc(sc->max_vi, sizeof *vstamp);
+    float *hz_te = malloc((size_t)HZ_LAYERS * HZ_BINS * sizeof *hz_te);
+    TtyRGB *hz_col = calloc((size_t)HZ_LAYERS * HZ_BINS, sizeof *hz_col);
+    unsigned char *out = malloc(cells * 7);
+    if (!glyphs || !depth || !fg || !bg || !sub_d || !sub_f || !sub_c || !br || !bgc || !bb || !prev_g ||
+        !prev_d || !prev_fg || !prev_bg || !vcache || !vstamp || !hz_te || !hz_col || !out) {
+        fprintf(stderr, "[record] out of memory\n");
+        return 1;
+    }
+    TtyChunkGrid grid = sc->base_grid;
+    grid.vert_cache = vcache;
+    grid.vert_stamp = vstamp;
+    grid.frame_stamp = 0;
+    TtyTemporalHistory hist = {.prev_glyphs = prev_g, .prev_depth = prev_d, .prev_fg = prev_fg, .prev_bg = prev_bg};
+    TtyAvatar avatars[MAX_PLAYERS];
+    char line[256];
+    int frames = 0;
+    while (fgets(line, sizeof line, stdin)) {
+        double x, y, z, yaw, pitch, hour;
+        int nav = 0;
+        if (sscanf(line, "f %lf %lf %lf %lf %lf %lf %d", &x, &y, &z, &yaw, &pitch, &hour, &nav) != 7) continue;
+        int na = 0;
+        for (int k = 0; k < nav && fgets(line, sizeof line, stdin); ++k) {
+            double ax, ay, az, ayaw, aph;
+            int r, g, b;
+            if (na < MAX_PLAYERS &&
+                sscanf(line, "a %lf %lf %lf %lf %lf %d %d %d", &ax, &ay, &az, &ayaw, &aph, &r, &g, &b) == 8) {
+                avatars[na++] = (TtyAvatar){.x = ax, .y = ay, .z = az, .yaw = ayaw, .walk_phase = (float)aph,
+                                            .shirt = {(unsigned char)r, (unsigned char)g, (unsigned char)b},
+                                            .pants = {46, 56, 80}};
+            }
+        }
+        TtyView view = {.yaw = yaw, .pitch = pitch, .distance = 0.0, .target = {x, y, z}};
+        double elapsed = (hour - 16.5) * 30.0; /* live mode runs 16:30 + 2 sim minutes per second */
+        if (elapsed < 0.0) elapsed += 720.0;
+        TtySkyState sky;
+        tty_sim_sky(elapsed, 3, TTY_WEATHER_CLEAR, &sky);
+        TtyLights lights = {.sun = sky.sun_dir, .ambient = sky.ambient, .direct = sky.direct};
+        TtyPointLight lanterns[4];
+        if (sky.lamp_scale > 0.05) {
+            double gx = floor(x / 28.0) * 28.0 + 14.0, gz = floor(z / 28.0) * 28.0 + 14.0, lp = sky.lamp_scale;
+            double ly = terrain_y(x, z) + 4.2;
+            lanterns[0] = (TtyPointLight){{gx - 14.0, ly, gz - 14.0}, 22.0 * lp, {255, 184, 84}};
+            lanterns[1] = (TtyPointLight){{gx + 14.0, ly, gz - 14.0}, 22.0 * lp, {255, 184, 84}};
+            lanterns[2] = (TtyPointLight){{gx - 14.0, ly, gz + 14.0}, 22.0 * lp, {255, 174, 76}};
+            lanterns[3] = (TtyPointLight){{gx + 14.0, ly, gz + 14.0}, 22.0 * lp, {255, 174, 76}};
+            lights.lamp = (TtyVertex){x, y + 1.5, z};
+            lights.lamp_power = 4.5 * lp;
+            lights.extra_lamps = lanterns;
+            lights.extra_lamp_count = 4;
+        }
+        double above = y - eye_floor(x, z, 1.75) + 1.75;
+        float alt_m = (float)(above > 2.0 ? above - 2.0 : 0.0);
+        float rdist = 360.0f + alt_m * 9.0f;
+        if (rdist > 1400.0f) rdist = 1400.0f;
+        TtyFrame frame = {(unsigned)cols, (unsigned)rows, 0.5, glyphs, depth, NULL};
+        TtySubBuffer sbuf = {sub_d, sub_f, sub_c};
+        TtyShapeOptions sopts = {
+            .dual_color = 1, .crease_boost = 1, .bg_color = {0, 0, 0},
+            .world_anchor = 1, .time_phase = (float)elapsed,
+            .sky_gradient = 1, .sky_top = sky.sky_top, .sky_horizon = sky.sky_horizon,
+            .present_mode = TTY_PRESENT_HYBRID_2X, .chunks = &grid, .render_dist = rdist,
+            .lamp_glow = (float)sky.lamp_scale, .weather = sky.weather,
+            .avatars = na > 0 ? avatars : NULL, .avatar_count = na,
+        };
+        tty_render_shaped(frame, sc->mesh, view, lights, NULL, sbuf, fg, bg, &sopts);
+        compute_horizon(x, y, z, hz_te, hz_col);
+        TtyHorizon horizon = {hz_te, hz_col, HZ_BINS, (unsigned)g_hz_layers};
+        float ext = (float)sc->extent;
+        float s_rad_ao = ext * 0.08f > 0.25f ? (ext * 0.08f < 3.0f ? ext * 0.08f : 3.0f) : 0.25f;
+        TtyPostBuffer pbuf = {br, bgc, bb};
+        TtyPostOptions popts = {
+            .enable_ssao = 1, .enable_fog = 1, .enable_bloom = 1,
+            .ssao_strength = 0.52f, .ssao_radius = s_rad_ao,
+            .fog_start = 110.0f + alt_m * 3.0f, .fog_end = rdist * 1.05f,
+            .sky_top = sky.sky_top, .sky_horizon = sky.sky_horizon, .sky_stars = sky.stars,
+            .bloom_threshold = sky.stars ? 0.48f : 0.68f, .bloom_intensity = sky.stars ? 0.80f : 0.45f,
+            .dither = 1, .palette = 0,
+            .weather = sky.weather, .weather_time = (float)elapsed, .wind = sky.wind,
+            .sky_clouds = sky.clouds, .lightning = sky.lightning,
+            .cam_yaw = (float)yaw, .cam_pitch = (float)pitch, .cam_x = (float)x, .cam_y = (float)y, .cam_z = (float)z,
+            .sun_x = (float)sky.sun_dir.x, .sun_y = (float)sky.sun_dir.y, .sun_z = (float)sky.sun_dir.z,
+            .use_3d_sky = 1, .enable_gi = 1,
+            .horizon = g_hz_npts > 0 ? &horizon : NULL,
+        };
+        tty_postprocess(frame, fg, bg, pbuf, &popts);
+        TtyTemporalOptions topts = {.hysteresis = 0.45f, .color_blend = 0.40f, .motion_thresh = 3.2f, .enable_blur = 1};
+        tty_temporal(frame, view, fg, bg, &hist, &topts);
+        memcpy(out, glyphs, cells);
+        for (size_t i = 0; i < cells; ++i) {
+            out[cells + 3 * i] = fg[i].r; out[cells + 3 * i + 1] = fg[i].g; out[cells + 3 * i + 2] = fg[i].b;
+            out[4 * cells + 3 * i] = bg[i].r; out[4 * cells + 3 * i + 1] = bg[i].g; out[4 * cells + 3 * i + 2] = bg[i].b;
+        }
+        if (fwrite(out, 1, cells * 7, stdout) != cells * 7) break;
+        ++frames;
+    }
+    fflush(stdout);
+    fprintf(stderr, "[record] %d frames at %dx%d\n", frames, cols, rows);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     int port = 2222;
     const char *bind_addr = "0.0.0.0";
     const char *key_path = "ttyworld_host_ed25519_key";
     const char *scene_obj = "scenes/cuboulder.obj";
     const char *scene_meta = "scenes/cuboulder.scene";
+    int rec_cols = 0, rec_rows = 0;
 
     for (int i = 1; i < argc; ++i) {
         if ((!strcmp(argv[i], "--port") || !strcmp(argv[i], "-p")) && i + 1 < argc) {
@@ -1472,9 +1594,13 @@ int main(int argc, char **argv) {
             scene_obj = argv[++i];
         } else if (!strcmp(argv[i], "--meta") && i + 1 < argc) {
             scene_meta = argv[++i];
+        } else if (!strcmp(argv[i], "--record") && i + 2 < argc) {
+            rec_cols = atoi(argv[++i]);
+            rec_rows = atoi(argv[++i]);
         } else {
             fprintf(stderr, "Usage: %s [--port 2222] [--bind 0.0.0.0] [--key ttyworld_host_ed25519_key]"
-                            " [--scene scenes/cuboulder.obj] [--meta scenes/cuboulder.scene]\n", argv[0]);
+                            " [--scene scenes/cuboulder.obj] [--meta scenes/cuboulder.scene]\n"
+                            "       %s --record COLS ROWS < poses > frames   (see tools/record_video.py)\n", argv[0], argv[0]);
             return 1;
         }
     }
@@ -1482,11 +1608,6 @@ int main(int argc, char **argv) {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     signal(SIGPIPE, SIG_IGN);
-
-    if (!ensure_host_key(key_path)) {
-        fprintf(stderr, "[ttyworld-ssh] Failed to generate host key %s\n", key_path);
-        return 1;
-    }
 
     /* Preload the campus ONCE in RAM (shared read-only across all SSH players) */
     load_scene_meta(scene_meta);
@@ -1497,6 +1618,13 @@ int main(int argc, char **argv) {
     }
     if (g_scene_count == 0) {
         fprintf(stderr, "[ttyworld-ssh] Could not load scene %s (run: python3 tools/build_cuboulder.py)\n", scene_obj);
+        return 1;
+    }
+
+    if (rec_cols > 0) return record_main(rec_cols, rec_rows);
+
+    if (!ensure_host_key(key_path)) {
+        fprintf(stderr, "[ttyworld-ssh] Failed to generate host key %s\n", key_path);
         return 1;
     }
 

@@ -55,6 +55,16 @@ fly deploy
 
 Any small Linux VM also works: run `./ttyworld-ssh --port 22` under systemd.
 
+### Make a video
+
+`tools/record_video.py` renders an ~18 s, 60 fps 1080p trailer: golden hour on Norlin Quad with players walking past, a flight over the roofs into Folsom Field, and the Engineering Center at night. It drives the server's headless `--record` mode, so the frames come from the same renderer players see, and it's deterministic.
+
+```sh
+make && make scene
+python3 -m pip install numpy pillow imageio-ffmpeg   # imageio-ffmpeg bundles ffmpeg; skip it if ffmpeg is on PATH
+python3 tools/record_video.py --out ttybuffs.mp4      # ~1 minute
+```
+
 ## Repo layout
 
 | Path | What it is |
@@ -65,6 +75,7 @@ Any small Linux VM also works: run `./ttyworld-ssh --port 22` under systemd.
 | `tests/` | `make test` (the renderer test only links on Linux) |
 | `tools/build_cuboulder.py` | Campus bake: OSM + LiDAR → `scenes/cuboulder.obj` and `scenes/cuboulder.scene` |
 | `tools/geometry.py` | Shared mesh helpers (buildings, paths, benches, lamps) |
+| `tools/record_video.py` | Trailer renderer (uses `ttyworld-ssh --record`) |
 | `tools/lidar_fetch.py`, `tools/lidar_derive.py` | Rebuild the LiDAR height grid (only needed to refresh it) |
 | `campus/cuboulder/` | Committed inputs: the OSM extract and the 1 m LiDAR grid |
 
