@@ -1,4 +1,4 @@
-# ttybuffs
+# ttybuffs 
 
 CU Boulder's main campus, walkable in your terminal over SSH. Multiplayer, 1:1 scale, built from OpenStreetMap and aerial LiDAR.
 
