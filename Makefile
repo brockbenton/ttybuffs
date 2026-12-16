@@ -34,12 +34,10 @@ build/test_mesh: build/mesh.o build/test_mesh.o
 build/test_renderer: build/ttyworld.o build/test_renderer.o
 	$(CC) $(LDFLAGS) $^ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc $(LDLIBS) -o $@
 
-test: build/test_mesh
-	./build/test_mesh
-ifeq ($(shell uname),Linux)
-test: build/test_renderer
-	./build/test_renderer
-endif
+# The renderer test only runs where it links (Linux).
+TESTS := build/test_mesh $(if $(filter Linux,$(shell uname)),build/test_renderer)
+test: $(TESTS)
+	for t in $(TESTS); do ./$$t || exit 1; done
 
 clean:
 	rm -rf build ttyworld-ssh

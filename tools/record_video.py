@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the ttybuffs trailer: a deterministic 18 s, 60 fps MP4 of the campus.
+"""Render the ttybuffs trailer: a deterministic 19.5 s, 60 fps MP4 of the campus.
 
 Each shot streams camera poses into `./ttyworld-ssh --record COLS ROWS` (the same renderer and sky
 players see), composites the glyph cells into pixels, and pipes them to ffmpeg.
@@ -10,7 +10,7 @@ players see), composites the glyph cells into pixels, and pipes them to ffmpeg.
 
 One continuous take: golden hour on Norlin Quad with players walking past, lift off and bank over
 the red roofs, look down into Folsom Field's bowl, then glide to the Engineering Center as night
-falls while the title builds over the moving shot.
+falls while the title builds over the moving shot and the ssh command types itself out.
 """
 
 from __future__ import annotations
@@ -90,8 +90,9 @@ def ease(t: float) -> float:
 # Yaw is unwrapped (it keeps increasing through south so the camera banks left, not right).
 # World frame: +X east, +Z north; forward = (-sin yaw, cos yaw); positive pitch looks up.
 
-DURATION = 18.0
-TITLE_AT = 14.6
+DURATION = 19.5
+TITLE_AT = 14.4
+SSH_COMMAND = "ssh -C -p 2222 ttybuffs.northcentralus.cloudapp.azure.com"
 
 KEYS = [
     (0.0, 137.0, 34.0, 1.75, 2.45, 0.04),    # Norlin Quad, facing the Flatirons at golden hour
@@ -100,9 +101,9 @@ KEYS = [
     (9.2, 385.0, 42.0, 64.0, 4.62, -0.30),   # east over the red roofs
     (11.6, 505.0, 36.0, 58.0, 5.50, -0.64),  # over Folsom's bowl, looking down onto the field
     (14.6, 700.0, -28.0, 42.0, 4.10, -0.15), # swing toward the Engineering Center at dusk
-    (18.0, 792.0, -70.0, 27.0, 3.80, -0.02), # settle on the towers as night falls
+    (19.5, 800.0, -74.0, 26.0, 3.76, -0.02), # settle on the towers as night falls
 ]
-HOURS = [(0.0, 17.25), (6.6, 17.55), (11.6, 18.1), (14.6, 18.85), (18.0, 20.3)]
+HOURS = [(0.0, 17.25), (6.6, 17.55), (11.6, 18.1), (14.4, 18.85), (19.5, 20.4)]
 
 WALKERS = [  # players on the quad: (metres ahead, metres right, heading offset, speed m/s, shirt)
     (16.0, -9.0, 0.35, 1.5, (207, 184, 124)),
@@ -219,25 +220,60 @@ def render_shot(frames, args, atlas, emit, preroll: int = 12):
 
 
 class Title:
-    """End card that builds over the moving shot: a soft bottom gradient, then the name, tagline and
-    link rising into place one after another."""
+    """End card that builds over the moving shot: a soft bottom gradient, the name and tagline rising
+    into place, then a terminal box where the ssh command types itself out."""
+
+    TYPE_AT, TYPE_CPS = 0.75, 42.0  # seconds after the title starts; characters per second
 
     def __init__(self, w: int, h: int):
         fp = font_path()
         self.w, self.h = w, h
         self.lines = []  # (rgba array, x, y, delay seconds)
-        specs = [("ttybuffs", ImageFont.truetype(fp, h // 8), GOLD, 0.62, 0.0),
-                 ("CU Boulder, walkable in your terminal over SSH", ImageFont.truetype(fp, h // 28),
-                  (238, 234, 224), 0.775, 0.25),
-                 ("github.com/brockbenton/ttybuffs", ImageFont.truetype(fp, h // 38), (176, 172, 164), 0.845, 0.5)]
-        for text, font, col, ycenter, delay in specs:
+
+        def text_img(text, font, col):
             l, t, r, b = font.getbbox(text)
             im = Image.new("RGBA", (r - l + 8, b - t + 8), (0, 0, 0, 0))
             ImageDraw.Draw(im).text((4 - l, 4 - t), text, font=font, fill=col + (255,))
-            arr = np.asarray(im, dtype=np.float32)
+            return np.asarray(im, dtype=np.float32)
+
+        for text, size, col, ycenter, delay in (
+                ("ttybuffs", h // 9, GOLD, 0.50, 0.0),
+                ("CU Boulder, walkable in your terminal", h // 30, (238, 234, 224), 0.615, 0.2),
+                ("github.com/brockbenton/ttybuffs", h // 42, (150, 146, 138), 0.875, 2.4)):
+            arr = text_img(text, ImageFont.truetype(fp, size), col)
             self.lines.append((arr, (w - arr.shape[1]) // 2, int(h * ycenter - arr.shape[0] / 2), delay))
+
+        # Terminal box: "$ " prompt plus the command, revealed one monospace character at a time.
+        cfont = ImageFont.truetype(fp, h // 30)
+        self.char_w = cfont.getlength("M")
+        asc, desc = cfont.getmetrics()
+        self.line_h = asc + desc
+        pad_x, pad_y = int(self.char_w * 1.6), int(self.line_h * 0.55)
+        full = "$ " + SSH_COMMAND
+        bw = int(self.char_w * (len(full) + 1)) + 2 * pad_x
+        bh = self.line_h + 2 * pad_y
+        self.box = np.zeros((bh, bw, 4), dtype=np.float32)
+        im = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=bh // 4, fill=(10, 10, 12, 215),
+                            outline=GOLD + (120,), width=2)
+        self.box = np.asarray(im, dtype=np.float32)
+        tim = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        td = ImageDraw.Draw(tim)
+        td.text((pad_x, pad_y), "$ ", font=cfont, fill=GOLD + (255,))
+        td.text((pad_x + self.char_w * 2, pad_y), SSH_COMMAND, font=cfont, fill=(240, 238, 230, 255))
+        self.cmd = np.asarray(tim, dtype=np.float32)
+        self.pad_x, self.pad_y, self.n_chars = pad_x, pad_y, len(full)
+        self.box_x, self.box_y = (w - bw) // 2, int(h * 0.745 - bh / 2)
+
         yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None, None]
-        self.shade = np.clip((yy - 0.38) / 0.62, 0.0, 1.0) ** 1.6 * 0.82  # darkens toward the bottom
+        self.shade = np.clip((yy - 0.30) / 0.70, 0.0, 1.0) ** 1.4 * 0.86  # darkens toward the bottom
+
+    @staticmethod
+    def _blend(out, arr, x, y, alpha):
+        region = out[y:y + arr.shape[0], x:x + arr.shape[1]]
+        a = arr[..., 3:] / 255.0 * alpha
+        region[:] = region * (1 - a) + arr[..., :3] * a
 
     def apply(self, img: np.ndarray, t: float) -> np.ndarray:
         """t = seconds since the title started."""
@@ -247,11 +283,24 @@ class Title:
             if u <= 0.0:
                 continue
             e = 1 - (1 - u) ** 3  # ease-out
-            dy = int(round((1.0 - e) * self.h * 0.025))
-            a = arr[..., 3:] / 255.0 * e
-            ys, xs = y + dy, x
-            region = out[ys:ys + arr.shape[0], xs:xs + arr.shape[1]]
-            region[:] = region * (1 - a) + arr[..., :3] * a
+            self._blend(out, arr, x, y + int(round((1.0 - e) * self.h * 0.025)), e)
+
+        u = min(1.0, max(0.0, (t - 0.45) / 0.5))
+        if u > 0.0:
+            e = 1 - (1 - u) ** 3
+            by = self.box_y + int(round((1.0 - e) * self.h * 0.02))
+            self._blend(out, self.box, self.box_x, by, e)
+            typed = 2 + max(0, int((t - self.TYPE_AT) * self.TYPE_CPS)) if t >= self.TYPE_AT else 2
+            typed = min(typed, self.n_chars)
+            cut = self.pad_x + int(round(self.char_w * typed))
+            self._blend(out, self.cmd[:, :cut], self.box_x, by, e)
+            done = typed >= self.n_chars
+            if not done or int(t * 2.2) % 2 == 0:  # solid while typing, then blinks
+                cx = self.box_x + cut + 2
+                cy = by + self.pad_y + int(self.line_h * 0.08)
+                out[cy:cy + int(self.line_h * 0.86), cx:cx + max(2, int(self.char_w * 0.55))] = \
+                    np.array(GOLD, dtype=np.float32) * e + out[cy:cy + int(self.line_h * 0.86),
+                                                               cx:cx + max(2, int(self.char_w * 0.55))] * (1 - e)
         return out
 
 

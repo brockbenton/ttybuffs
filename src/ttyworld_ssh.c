@@ -20,6 +20,10 @@
 #include "mesh.h"
 #include "ttyworld.h"
 
+#ifndef M_PI /* not exposed by glibc under strict -std=c17 + _POSIX_C_SOURCE */
+#define M_PI 3.14159265358979323846
+#endif
+
 #include <libssh/callbacks.h>
 #include <libssh/libssh.h>
 #include <libssh/server.h>

@@ -3,8 +3,10 @@
 Walk around CU Boulder's main campus in your terminal, over SSH, with other people.
 
 ```sh
-ssh -p 2222 localhost      # after starting a server (see below)
+ssh -C -p 2222 ttybuffs.northcentralus.cloudapp.azure.com
 ```
+
+`-C` turns on compression, which makes the full-color frames stream much more smoothly.
 
 You spawn on Norlin Quad facing the Flatirons. The campus is built at 1:1 scale from OpenStreetMap outlines and building heights measured from aerial LiDAR. That covers sandstone walls, red tile roofs, Folsom Field, and about 2,000 other buildings around the quad. Up to 64 people can walk around and chat in the same world.
 
@@ -49,7 +51,7 @@ Add `--bind 127.0.0.1` to keep the server local-only. Run `./ttyworld-ssh --help
 
 ```sh
 brew install azure-cli && az login
-EXPIRE_DAYS=60 bash deploy/azure.sh     # prints: ssh -p 2222 ttybuffs.westus3.cloudapp.azure.com
+EXPIRE_DAYS=60 bash deploy/azure.sh     # prints the ssh command for players
 az group delete --name ttybuffs-rg --yes   # tear down early
 ```
 
@@ -63,7 +65,7 @@ fly launch --no-deploy --copy-config && fly volumes create ttybuffs_data --size 
 
 ### Make a video
 
-`tools/record_video.py` renders an 18 s, 60 fps 1080p trailer as one continuous take: golden hour on Norlin Quad with players walking past, a rising flight over the roofs and down into Folsom Field, then the Engineering Center as night falls, with the title building over the moving shot. It drives the server's headless `--record` mode, so the frames come from the same renderer players see, and it's deterministic.
+`tools/record_video.py` renders a 19.5 s, 60 fps 1080p trailer as one continuous take: golden hour on Norlin Quad with players walking past, a rising flight over the roofs and down into Folsom Field, then the Engineering Center as night falls, with the title and the `ssh` command typing out over the moving shot. It drives the server's headless `--record` mode, so the frames come from the same renderer players see, and it's deterministic.
 
 ```sh
 make && make scene

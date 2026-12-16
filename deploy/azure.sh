@@ -55,7 +55,7 @@ fi
 
 host="$DNS_LABEL.$LOCATION.cloudapp.azure.com"
 echo
-echo "Players connect with:  ssh -p $PORT $host"
+echo "Players connect with:  ssh -C -p $PORT $host"
 echo "Admin (you):           ssh azureuser@$host"
 echo "Update to latest main: ssh azureuser@$host 'sudo bash /opt/ttybuffs/deploy/install.sh'"
 echo "Live logs:             ssh azureuser@$host 'journalctl -u ttybuffs -f'"
