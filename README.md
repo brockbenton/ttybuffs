@@ -30,27 +30,6 @@ make                        # build ./ttyworld-ssh
 ./ttyworld-ssh --port 2222
 ```
 
-## Deploy (Azure)
-
-Runs on a free-tier Azure for Students VM (`Standard_B2ats_v2`) as a hardened systemd service.
-
-```sh
-az login
-EXPIRE_DAYS=60 bash deploy/azure.sh        # create VM + service; auto-delete after 60 days
-az group delete --name ttybuffs-rg --yes   # tear down
-```
-
-To update, re-run `deploy/install.sh` on the VM.
-
-## Trailer
-
-```sh
-python3 -m pip install numpy pillow imageio-ffmpeg
-python3 tools/record_video.py --out ttybuffs.mp4
-```
-
-Renders a 20 s 1080p60 video using the server's headless `--record` mode.
-
 ## How it's built
 
 - **Terrain:** USGS 3DEP LiDAR bare-earth, smoothed to an 8 m mesh.
