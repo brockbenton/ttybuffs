@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -201,8 +202,13 @@ def render_shot(frames, args, atlas, emit, preroll: int = 12):
         for ax, ay, az, ayaw, ph, (r, gg, b) in av:
             lines.append(f"a {ax:.3f} {ay:.3f} {az:.3f} {ayaw:.4f} {ph:.4f} {r} {gg} {b}\n")
     assert proc.stdin and proc.stdout
-    proc.stdin.write("".join(lines).encode())
-    proc.stdin.close()
+    payload = "".join(lines).encode()
+
+    def feed():  # write poses from a thread so a full output pipe can't deadlock the input side
+        proc.stdin.write(payload)
+        proc.stdin.close()
+    feeder = threading.Thread(target=feed, daemon=True)
+    feeder.start()
     for k in range(len(seq)):
         raw = proc.stdout.read(cells * 7)
         if len(raw) != cells * 7:
@@ -216,6 +222,7 @@ def render_shot(frames, args, atlas, emit, preroll: int = 12):
         img = (bg * (1.0 - a) + fg * a).transpose(0, 2, 1, 3, 4).reshape(args.rows * atlas.shape[1],
                                                                           args.cols * atlas.shape[2], 3)
         emit(img)
+    feeder.join()
     proc.wait()
 
 
