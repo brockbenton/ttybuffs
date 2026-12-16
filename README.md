@@ -45,17 +45,7 @@ Add `--bind 127.0.0.1` to keep the server local-only. Run `./ttyworld-ssh --help
 
 ### Deploy
 
-**Any Debian/Ubuntu machine (homelab, VPS, cloud VM).** `deploy/install.sh` installs the build tools, clones the repo to `/opt/ttybuffs`, bakes the campus, builds the server, and runs it as a locked-down `ttybuffs` systemd service. The service restarts on crashes and reboots and keeps its host key in `/var/lib/ttybuffs`. Re-run the same script to update to the latest `main`. On machines with under 3 GB of RAM it adds 2 GB of swap, because the bake peaks just under 1 GB.
-
-```sh
-curl -fsSLO https://raw.githubusercontent.com/brockbenton/ttybuffs/main/deploy/install.sh
-sudo PORT=2222 bash install.sh          # PORT=22 works too if the machine's own sshd is elsewhere
-journalctl -u ttybuffs -f               # live join/leave logs
-```
-
-For a homelab, forward the port on your router (or put it behind a VPS or Tailscale if you'd rather not expose your home IP).
-
-**Azure for Students.** The same setup as the original ttyworld deployment: a free-tier `Standard_B2ats_v2` VM (2 vCPU, 1 GB). `deploy/azure.sh` creates the resource group, VM, public DNS name, and firewall rule, then runs the installer on the VM. With `EXPIRE_DAYS`, a systemd timer on the VM deletes the whole resource group on that date using a managed identity scoped to just that group, so it can't eat your credit forever.
+**Azure for Students.** The same setup as the original ttyworld deployment: a free-tier `Standard_B2ats_v2` VM (2 vCPU, 1 GB). `deploy/azure.sh` creates the resource group, VM, public DNS name, and firewall rule, then runs `deploy/install.sh` on the VM. The installer bakes the campus (adding swap first, since the bake peaks near 1 GB), builds the server, and runs it as a locked-down `ttybuffs` systemd service that restarts on crashes and reboots. With `EXPIRE_DAYS`, a systemd timer on the VM deletes the whole resource group on that date using a managed identity scoped to just that group, so it can't eat your credit forever.
 
 ```sh
 brew install azure-cli && az login
@@ -63,7 +53,7 @@ EXPIRE_DAYS=60 bash deploy/azure.sh     # prints: ssh -p 2222 ttybuffs.westus3.c
 az group delete --name ttybuffs-rg --yes   # tear down early
 ```
 
-Change `LOCATION`, `DNS_LABEL`, `VM_SIZE`, or `PORT` through the environment. Student subscriptions sometimes restrict regions. If `westus3` is refused, try `centralus` or `northcentralus`.
+To update the VM to the latest `main`, run `ssh azureuser@<host> 'sudo bash /opt/ttybuffs/deploy/install.sh'`. For live logs, run `journalctl -u ttybuffs -f` on the VM. Change `LOCATION`, `DNS_LABEL`, `VM_SIZE`, or `PORT` through the environment. Student subscriptions sometimes restrict regions. If `westus3` is refused, try `centralus` or `northcentralus`.
 
 **Fly.io.** The `Dockerfile` bakes the campus during the image build and ships only the server and scene. `fly.toml` exposes it on port 22 (`ssh <app>.fly.dev`); it needs a dedicated IPv4 for raw TCP.
 
@@ -91,7 +81,7 @@ python3 tools/record_video.py --out ttybuffs.mp4      # ~1 minute
 | `tests/` | `make test` (the renderer test only links on Linux) |
 | `tools/build_cuboulder.py` | Campus bake: OSM + LiDAR → `scenes/cuboulder.obj` and `scenes/cuboulder.scene` |
 | `tools/geometry.py` | Shared mesh helpers (buildings, paths, benches, lamps) |
-| `deploy/` | `install.sh` (any Debian/Ubuntu box), `azure.sh` (Azure VM + optional expiry), systemd unit |
+| `deploy/` | `azure.sh` (Azure VM + optional expiry), `install.sh` (runs on the VM), systemd unit |
 | `tools/record_video.py` | Trailer renderer (uses `ttyworld-ssh --record`) |
 | `tools/lidar_fetch.py`, `tools/lidar_derive.py` | Rebuild the LiDAR height grid (only needed to refresh it) |
 | `campus/cuboulder/` | Committed inputs: the OSM extract and the 1 m LiDAR grid |

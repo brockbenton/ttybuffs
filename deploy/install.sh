@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Install or update ttybuffs as a systemd service on a Debian/Ubuntu machine (homelab box or cloud VM).
+# Install or update ttybuffs as a systemd service on the Azure VM (deploy/azure.sh runs this for you).
 # Run as root. Safe to re-run: it pulls the latest code, re-bakes the campus, rebuilds, and restarts.
 #
-#   curl -fsSLO https://raw.githubusercontent.com/brockbenton/ttybuffs/main/deploy/install.sh
-#   sudo PORT=2222 bash install.sh
+#   sudo bash /opt/ttybuffs/deploy/install.sh
 set -euo pipefail
 
 REPO="${REPO:-https://github.com/brockbenton/ttybuffs.git}"
