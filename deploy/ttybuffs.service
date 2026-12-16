@@ -1,0 +1,34 @@
+[Unit]
+Description=ttybuffs: CU Boulder campus over SSH
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ttybuffs
+Group=ttybuffs
+WorkingDirectory=/opt/ttybuffs
+# The host key lives in the state directory so it survives rebuilds (no "host key changed" warnings).
+ExecStart=/opt/ttybuffs/ttyworld-ssh --port @PORT@ --key /var/lib/ttybuffs/host_ed25519_key
+StateDirectory=ttybuffs
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+
+# Players reach this process directly, so keep it boxed in.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Only granted when PORT < 1024 (e.g. 22), so players can just `ssh host`.
+AmbientCapabilities=@CAPS@
+CapabilityBoundingSet=@CAPS@
+
+[Install]
+WantedBy=multi-user.target
