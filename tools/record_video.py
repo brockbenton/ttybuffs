@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the ttybuffs trailer: a deterministic 19.5 s, 60 fps MP4 of the campus.
+"""Render the ttybuffs trailer: a deterministic 20 s, 60 fps MP4 of the campus.
 
 Each shot streams camera poses into `./ttyworld-ssh --record COLS ROWS` (the same renderer and sky
 players see), composites the glyph cells into pixels, and pipes them to ffmpeg.
@@ -8,7 +8,7 @@ players see), composites the glyph cells into pixels, and pipes them to ffmpeg.
     python3 -m pip install numpy pillow imageio-ffmpeg   # or have ffmpeg on PATH
     python3 tools/record_video.py --out ttybuffs.mp4
 
-One continuous take: golden hour on Norlin Quad with players walking past, lift off and bank over
+Opens on a terminal typing the ssh command, cuts in, then one continuous take: golden hour on Norlin Quad with players walking past, lift off and bank over
 the red roofs, look down into Folsom Field's bowl, then glide to the Engineering Center as night
 falls while the title builds over the moving shot and the ssh command types itself out.
 """
@@ -91,20 +91,21 @@ def ease(t: float) -> float:
 # Yaw is unwrapped (it keeps increasing through south so the camera banks left, not right).
 # World frame: +X east, +Z north; forward = (-sin yaw, cos yaw); positive pitch looks up.
 
-DURATION = 19.5
-TITLE_AT = 14.4
+INTRO = 2.6      # black terminal where the ssh command types itself, then a hard cut into the campus
+DURATION = 17.4  # the take after the intro; total 20 s
+TITLE_AT = 12.8
 SSH_COMMAND = "ssh -C -p 2222 ttybuffs.northcentralus.cloudapp.azure.com"
 
 KEYS = [
     (0.0, 137.0, 34.0, 1.75, 2.45, 0.04),    # Norlin Quad, facing the Flatirons at golden hour
-    (3.6, 129.0, 24.5, 2.0, 2.41, 0.07),     # walk forward as players pass
-    (6.6, 195.0, 2.0, 38.0, 3.45, -0.06),    # lift off, banking left through south
-    (9.2, 385.0, 42.0, 64.0, 4.62, -0.30),   # east over the red roofs
-    (11.6, 505.0, 36.0, 58.0, 5.50, -0.64),  # over Folsom's bowl, looking down onto the field
-    (14.6, 700.0, -28.0, 42.0, 4.10, -0.15), # swing toward the Engineering Center at dusk
-    (19.5, 800.0, -74.0, 26.0, 3.76, -0.02), # settle on the towers as night falls
+    (2.6, 129.0, 24.5, 2.0, 2.41, 0.07),     # walk forward as players pass
+    (5.6, 195.0, 2.0, 38.0, 3.45, -0.06),    # lift off, banking left through south
+    (8.4, 385.0, 42.0, 64.0, 4.62, -0.30),   # east over the red roofs
+    (11.0, 505.0, 36.0, 58.0, 5.50, -0.64),  # over Folsom's bowl, looking down onto the field
+    (13.8, 700.0, -28.0, 42.0, 4.10, -0.15), # swing toward the Engineering Center at dusk
+    (17.4, 800.0, -74.0, 26.0, 3.76, -0.02), # settle on the towers as night falls
 ]
-HOURS = [(0.0, 17.25), (6.6, 17.55), (11.6, 18.1), (14.4, 18.85), (19.5, 20.4)]
+HOURS = [(0.0, 17.25), (5.6, 17.55), (11.0, 18.1), (12.8, 18.85), (17.4, 20.4)]
 
 WALKERS = [  # players on the quad: (metres ahead, metres right, heading offset, speed m/s, shirt)
     (16.0, -9.0, 0.35, 1.5, (207, 184, 124)),
@@ -157,7 +158,7 @@ def take(g: Ground, fps: int):
         t = k / fps
         x, z, alt = fx(t), fz(t), max(1.75, falt(t))
         av = []
-        if t < 8.0:
+        if t < 7.0:
             for a, b, hoff, spd, shirt in WALKERS:
                 hx, hz = -math.sin(syaw + hoff), math.cos(syaw + hoff)
                 wx = sx + ax * a + bx * b + hx * spd * t
@@ -224,6 +225,42 @@ def render_shot(frames, args, atlas, emit, preroll: int = 12):
         emit(img)
     feeder.join()
     proc.wait()
+
+
+class Intro:
+    """Opening shot: an empty terminal, the ssh command typed at a human pace, Enter, then a cut."""
+
+    LEAD, CPS = 0.35, 30.0
+
+    def __init__(self, w: int, h: int):
+        fp = font_path()
+        self.w, self.h = w, h
+        self.font = ImageFont.truetype(fp, h // 34)
+        self.small = ImageFont.truetype(fp, h // 62)
+        self.cw = self.font.getlength("M") * 1.12  # a little tracking, like a wide terminal font
+        self.x, self.y = int(w * 0.045), int(h * 0.20)
+        self.prompt = [("~ ", (120, 118, 112)), ("$ ", GOLD)]
+
+    def frame(self, t: float) -> np.ndarray:
+        im = Image.new("RGB", (self.w, self.h), (6, 6, 7))
+        d = ImageDraw.Draw(im)
+        x = self.x
+        for text, col in self.prompt:
+            for c in text:
+                d.text((x, self.y), c, font=self.font, fill=col)
+                x += self.cw
+        n = min(len(SSH_COMMAND), max(0, int((t - self.LEAD) * self.CPS)))
+        for c in SSH_COMMAND[:n]:
+            d.text((x, self.y), c, font=self.font, fill=(236, 234, 226))
+            x += self.cw
+        typed_at = self.LEAD + len(SSH_COMMAND) / self.CPS
+        if t < typed_at + 0.2 and (n < len(SSH_COMMAND) or int(t * 2.5) % 2 == 0):
+            a, b = self.font.getmetrics()
+            d.rectangle((x + 2, self.y + 2, x + self.cw * 0.6, self.y + a + b - 2), fill=GOLD)
+        if t >= typed_at + 0.2:  # Enter: the connection line appears, then we cut into the world
+            d.text((self.x, self.y + int(self.h * 0.045)), "connecting to campus…", font=self.small,
+                   fill=(120, 118, 112))
+        return np.asarray(im, dtype=np.float32)
 
 
 class Title:
@@ -314,10 +351,11 @@ class Title:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", default="ttybuffs.mp4")
-    ap.add_argument("--cols", type=int, default=192)
-    ap.add_argument("--rows", type=int, default=54)
-    ap.add_argument("--cell", default="10x20", help="pixel size of one character cell (WxH)")
+    ap.add_argument("--cols", type=int, default=384)
+    ap.add_argument("--rows", type=int, default=108)
+    ap.add_argument("--cell", default="5x10", help="pixel size of one character cell (WxH)")
     ap.add_argument("--fps", type=int, default=60)
+    ap.add_argument("--sub", type=int, default=4, help="subframes averaged per frame (motion blur)")
     args = ap.parse_args()
     if not (ROOT / "ttyworld-ssh").exists() or not SCENE.exists():
         sys.exit("build first: make && make scene")
@@ -325,33 +363,43 @@ def main() -> int:
     cw, ch = (int(v) for v in args.cell.split("x"))
     atlas = build_atlas(cw, ch)
     W, H = args.cols * cw, args.rows * ch
-    frames = take(Ground(SCENE), args.fps)
+    frames = take(Ground(SCENE), args.fps * args.sub)
     title = Title(W, H)
-    n = len(frames)
-    fade_in, fade_out = int(0.5 * args.fps), int(0.7 * args.fps)
+    n = len(frames) // args.sub
+    fade_out = int(0.7 * args.fps)
 
     ff = subprocess.Popen([find_ffmpeg(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                            "-s", f"{W}x{H}", "-r", str(args.fps), "-i", "-", "-c:v", "libx264", "-preset", "medium",
                            "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", args.out],
                           stdin=subprocess.PIPE)
     assert ff.stdin
-    idx = [0]
+    idx, acc = [0], [None, 0]
 
-    def emit(img):
+    def emit(sub_img):
+        # Average `sub` consecutive subframes into one frame: a short shutter's worth of motion blur,
+        # so cells glide between positions instead of snapping.
+        acc[0] = sub_img if acc[0] is None else acc[0] + sub_img
+        acc[1] += 1
+        if acc[1] < args.sub:
+            return
+        img, acc[0], acc[1] = acc[0] / args.sub, None, 0
         k = idx[0]
         t = k / args.fps
         if t >= TITLE_AT:
             img = title.apply(img, t - TITLE_AT)
-        gain = min(1.0, (k + 1) / fade_in, (n - k) / fade_out)
+        gain = min(1.0, (n - k) / fade_out)
         ff.stdin.write(np.clip(img * gain + 0.5, 0, 255).astype(np.uint8).tobytes())
         idx[0] += 1
 
+    intro = Intro(W, H)
+    for k in range(int(round(INTRO * args.fps))):
+        ff.stdin.write(np.clip(intro.frame(k / args.fps), 0, 255).astype(np.uint8).tobytes())
     print(f"rendering {n} frames ({n / args.fps:.1f} s, one continuous take)", flush=True)
     render_shot(frames, args, atlas, emit)
     ff.stdin.close()
     if ff.wait() != 0:
         return 1
-    print(f"Wrote {args.out}: {W}x{H} @ {args.fps} fps, {n / args.fps:.1f} s")
+    print(f"Wrote {args.out}: {W}x{H} @ {args.fps} fps, {INTRO + n / args.fps:.1f} s")
     return 0
 
 
